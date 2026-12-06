@@ -27,7 +27,10 @@ jobs:
       SMS_WEBHOOK_SECRET: test-secret
       INTEGRATION: "1"
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object format, which actions/checkout does not support yet
+      - name: Checkout
+        working-directory: ${{ github.workspace }}
+        run: git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -40,7 +43,10 @@ jobs:
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object format, which actions/checkout does not support yet
+      - name: Checkout
+        working-directory: ${{ github.workspace }}
+        run: git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -56,7 +62,10 @@ jobs:
       run:
         working-directory: ${{ matrix.project }}
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object format, which actions/checkout does not support yet
+      - name: Checkout
+        working-directory: ${{ github.workspace }}
+        run: git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
