@@ -79,7 +79,8 @@
       const [id, ...args] = location.hash.replace(/^#\/?/, '').split('/');
       const items = nav.filter((n) => !n.section && allowed(n));
       const current = items.find((n) => n.id === id) || items.find((n) => n.id === home) || items[0];
-      const u = session().user;
+      const u = session()?.user;
+      if (!u) return renderLogin();
       app.innerHTML = `<div class="console">
         <aside class="sidebar"><div class="brand">${logo(30, true)}</div>
           ${nav.map((n) => n.section ? `<div class="section">${esc(n.section)}</div>` : allowed(n) ? `<a href="#/${n.id}" class="${n === current ? 'active' : ''}">${icons[n.icon] || ''}<span>${esc(n.label)}</span>${n.count ? `<span class="count" data-count="${n.id}"></span>` : ''}</a>` : '').join('')}

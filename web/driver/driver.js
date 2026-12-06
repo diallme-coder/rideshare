@@ -1,6 +1,8 @@
 /* ConakryGo — driver web app (mirrors the Flutter driver app). */
 (function () {
   'use strict';
+
+document.addEventListener('click', (e) => { const el = e.target.closest('[data-go]'); if (el) location.hash = el.dataset.go; });
   const { t, money, esc, icons, serviceArt, logo, avatar, api, toast, modal, $, $$, mountMap, state } = CG;
   const root = document.getElementById('app');
   const S = { online: false, me: null, offer: null, trip: null, map: null, rt: null, pos: { lat: 9.5432, lng: -13.6705 }, watch: null, timer: null };
@@ -57,7 +59,7 @@
     const el = screen(`
       <div class="map-wrap full"><div class="map-canvas" id="map"></div>
         <div class="map-overlay-top" style="align-items:center">
-          <button class="icon-btn" onclick="location.hash='/profile'">${avatar(CG.session()?.user?.fullName || 'Chauffeur', 'sm')}</button>
+          <button class="icon-btn" data-go="/profile">${avatar(CG.session()?.user?.fullName || 'Chauffeur', 'sm')}</button>
           <button id="toggle" class="btn ${S.online ? '' : 'dark'}" style="box-shadow:var(--shadow-2);min-width:170px">${S.online ? `<span class="dot" style="background:#fff"></span> ${t('online')}` : t('go_online')}</button>
           <button class="icon-btn" id="sos" style="color:var(--red)">${icons.shield}</button>
         </div>
@@ -169,7 +171,7 @@
 
   routes.earnings = async (period = 'week') => {
     const el = screen(`<div class="topbar"><h2 class="grow">${t('earnings')}</h2></div><div class="screen-pad">
-      <div class="seg" style="margin-bottom:14px">${['today', 'week', 'month'].map((p) => `<button class="${p === period ? 'active' : ''}" onclick="location.hash='/earnings/${p}'">${t(p)}</button>`).join('')}</div>
+      <div class="seg" style="margin-bottom:14px">${['today', 'week', 'month'].map((p) => `<button class="${p === period ? 'active' : ''}" data-go="/earnings/${p}">${t(p)}</button>`).join('')}</div>
       <div id="c"><div class="empty">…</div></div></div>`, 'earnings');
     const e = await api('GET', '/driver/earnings?period=' + period);
     const me = await api('GET', '/driver/me');
