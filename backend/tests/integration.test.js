@@ -7,6 +7,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { URL } = require('node:url');
 
 const enabled = process.env.INTEGRATION === '1';
 
