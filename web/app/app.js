@@ -50,6 +50,12 @@
             <div class="row" style="gap:8px"><span class="input" style="width:auto;font-weight:700">🇬🇳 +224</span><input class="input lg" id="phone" inputmode="tel" placeholder="622 12 34 56" autocomplete="tel" required></div>
           </div>
           <button class="btn block">${t('send_code')}</button>
+          <button type="button" class="btn ghost block" id="use-pw">${state.lang === 'en' ? 'Sign in with a password' : 'Se connecter avec un mot de passe'}</button>
+        </form>
+        <form id="f-pw" class="col hidden">
+          <div class="field"><label>${state.lang === 'en' ? 'Email or phone' : 'Email ou téléphone'}</label><input class="input lg" id="pw-login" autocomplete="username" placeholder="customer@demo.gn" required></div>
+          <div class="field"><label>${state.lang === 'en' ? 'Password' : 'Mot de passe'}</label><input class="input lg" id="pw" type="password" autocomplete="current-password" required></div>
+          <button class="btn block">${state.lang === 'en' ? 'Sign in' : 'Se connecter'}</button>
         </form>
         <form id="f-otp" class="col hidden">
           <p class="bold">${t('enter_code')}</p>
@@ -75,6 +81,11 @@
         inputs.forEach((inp, i) => inp.addEventListener('input', () => { if (inp.value && inputs[i + 1]) inputs[i + 1].focus(); }));
         inputs[0].focus();
       } catch (err) { toast(err.message); }
+    });
+    $('#use-pw', el).addEventListener('click', () => { $('#f-phone', el).classList.add('hidden'); $('#f-pw', el).classList.remove('hidden'); $('#pw-login', el).focus(); });
+    $('#f-pw', el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { CG.setSession(await api('POST', '/auth/login', { login: $('#pw-login', el).value.trim(), password: $('#pw', el).value })); go('/home'); } catch (err) { toast(err.message); }
     });
     $('#f-otp', el).addEventListener('submit', async (e) => {
       e.preventDefault();

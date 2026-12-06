@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { pool } = require('../src/db');
 const { PERMISSIONS, ROLE_PERMISSIONS } = require('../src/rbac/permissions');
+const { seedDemoAccounts } = require('./demo-accounts');
 
 async function main() {
   const client = await pool.connect();
@@ -26,6 +27,7 @@ async function main() {
     }
     if (process.env.SEED_DEMO === 'false') await client.query(`SET LOCAL conakrygo.skip_demo = 'on'`);
     await client.query(fs.readFileSync(path.resolve(__dirname, '../../database/seed.sql'), 'utf8'));
+    await seedDemoAccounts(client);
     await client.query('COMMIT');
     console.log('Seed complete.');
   } catch (err) {

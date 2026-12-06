@@ -55,7 +55,7 @@ function stripHeavy(value, depth = 0) {
 }
 
 const otpLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false,
-  keyGenerator: (req) => `${req.ip}:${req.body?.phone || ''}` });
+  keyGenerator: (req) => `${req.ip}:${String(req.body?.phone || req.body?.login || '').toLowerCase()}` });
 const apiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false });
 const webhookLimiter = rateLimit({ windowMs: 60 * 1000, limit: 1200, standardHeaders: 'draft-7', legacyHeaders: false });
 

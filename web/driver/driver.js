@@ -29,12 +29,23 @@
       <form id="f" class="col" style="margin-top:auto;gap:12px">
         <input class="input lg" id="phone" inputmode="tel" placeholder="622 20 00 01" style="color:var(--ink)">
         <input class="input lg hidden" id="code" inputmode="numeric" maxlength="6" placeholder="••••••" style="color:var(--ink)">
+        <input class="input lg hidden" id="pw" type="password" autocomplete="current-password" placeholder="${en() ? 'Password' : 'Mot de passe'}" style="color:var(--ink)">
         <button class="btn block" id="b">${t('send_code')}</button>
+        <button type="button" class="btn ghost block" id="use-pw" style="color:#fff;border-color:rgba(255,255,255,.35)">${en() ? 'Sign in with a password' : 'Se connecter avec un mot de passe'}</button>
       </form></div>`);
     let step = 0;
+    let pwMode = false;
+    $('#use-pw', el).addEventListener('click', (e) => {
+      pwMode = true; e.target.remove();
+      $('#phone', el).placeholder = en() ? 'Email or phone (driver@demo.gn)' : 'Email ou téléphone (driver@demo.gn)';
+      $('#phone', el).removeAttribute('inputmode');
+      $('#code', el).classList.add('hidden'); $('#pw', el).classList.remove('hidden');
+      $('#b', el).textContent = en() ? 'Sign in' : 'Se connecter';
+    });
     $('#f', el).addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
+        if (pwMode) { CG.setSession(await api('POST', '/auth/login', { login: $('#phone', el).value.trim(), password: $('#pw', el).value })); go('/home'); return; }
         if (step === 0) { const r = await api('POST', '/auth/otp/request', { phone: $('#phone', el).value }); $('#code', el).classList.remove('hidden'); if (r.devCode) $('#code', el).value = r.devCode; $('#b', el).textContent = t('verify'); step = 1; return; }
         const r = await api('POST', '/auth/otp/verify', { phone: $('#phone', el).value, code: $('#code', el).value, role: 'driver' });
         CG.setSession(r); go('/home');

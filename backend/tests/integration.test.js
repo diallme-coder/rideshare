@@ -33,6 +33,18 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
   const pickup = { lat: 9.5375, lng: -13.6775, address: 'Dixinn, Conakry', landmark: 'Université Gamal' };
   const dropoff = { lat: 9.5880, lng: -13.6450, address: 'Bambeto, Ratoma' };
 
+  await t.test('demo accounts sign in with the shared demo password', async () => {
+    const { ACCOUNTS } = require('../scripts/demo-accounts');
+    if (process.env.DEMO_PASSWORD !== 'demo') return;
+    for (const a of ACCOUNTS) {
+      const r = await api('post', '/auth/login').send({ login: a.email, password: 'demo' });
+      assert.equal(r.status, 200, `${a.email}: ${JSON.stringify(r.body)}`);
+      assert.equal(r.body.user.role, a.role);
+    }
+    const bad = await api('post', '/auth/login').send({ login: 'admin@demo.gn', password: 'wrong' });
+    assert.equal(bad.status, 401);
+  });
+
   await t.test('public config, landmarks, quotes', async () => {
     const c = await api('get', '/config');
     assert.equal(c.status, 200);

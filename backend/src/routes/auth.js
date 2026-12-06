@@ -96,9 +96,9 @@ router.post('/otp/verify', otpLimiter, validate({
   res.json({ user: publicUser(user), isNew, ...(await issueTokens(user, req)) });
 }));
 
-// POST /auth/login — staff (admin, support, call center, finance) with password
+// POST /auth/login — any account that has a password (staff, and demo accounts when DEMO_PASSWORD is set)
 router.post('/login', otpLimiter, validate({
-  body: z.object({ login: z.string().min(3).max(120), password: z.string().min(8).max(200) }),
+  body: z.object({ login: z.string().min(3).max(120), password: z.string().min(1).max(200) }),
 }), ah(async (req, res) => {
   const { login, password } = req.body;
   const phone = normalizeGuineaPhone(login);

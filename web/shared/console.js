@@ -33,20 +33,22 @@
     const app = document.getElementById('app');
     const session = () => CG.session();
 
-    function renderLogin() {
+    function renderLogin(usePassword = false) {
+      const mode = usePassword ? 'password' : login;
       app.innerHTML = `<div style="min-height:100vh;display:grid;place-items:center;background:radial-gradient(900px 500px at 20% 0%,#DDF1E5,var(--bg))">
         <form class="card" id="f" style="width:min(420px,92vw);padding:28px">${logo(38)}<h2 style="margin:22px 0 4px">${esc(brand)}</h2>
-        <p class="muted small" style="margin-bottom:18px">${login === 'otp' ? (en() ? 'Sign in with your phone number' : 'Connectez-vous avec votre numéro') : (en() ? 'Staff sign-in' : 'Connexion équipe')}</p>
-        ${login === 'otp' ? `<div class="field"><label>${t('phone_number')}</label><input class="input" id="login" placeholder="622 30 00 01"></div><div class="field hidden" id="code-f" style="margin-top:10px"><label>Code</label><input class="input" id="code" inputmode="numeric"></div>`
-          : `<div class="field"><label>Email</label><input class="input" id="login" type="email" placeholder="admin@conakrygo.gn" autocomplete="username"></div>
+        <p class="muted small" style="margin-bottom:18px">${mode === 'otp' ? (en() ? 'Sign in with your phone number' : 'Connectez-vous avec votre numéro') : (login === 'otp' ? (en() ? 'Sign in with a password' : 'Connexion avec mot de passe') : (en() ? 'Staff sign-in' : 'Connexion équipe'))}</p>
+        ${mode === 'otp' ? `<div class="field"><label>${t('phone_number')}</label><input class="input" id="login" placeholder="622 30 00 01"></div><div class="field hidden" id="code-f" style="margin-top:10px"><label>Code</label><input class="input" id="code" inputmode="numeric"></div>`
+          : `<div class="field"><label>${en() ? 'Email or phone' : 'Email ou téléphone'}</label><input class="input" id="login" placeholder="admin@demo.gn" autocomplete="username"></div>
              <div class="field" style="margin-top:10px"><label>${en() ? 'Password' : 'Mot de passe'}</label><input class="input" id="password" type="password" autocomplete="current-password"></div>`}
         <button class="btn block" style="margin-top:18px">${en() ? 'Sign in' : 'Se connecter'}</button>
+        ${mode === 'otp' ? `<button type="button" class="btn ghost block" id="use-pw" style="margin-top:8px">${en() ? 'Sign in with a password' : 'Se connecter avec un mot de passe'}</button>` : ''}
         <button type="button" class="btn ghost block" id="demo" style="margin-top:8px">${en() ? 'Explore the demo' : 'Explorer la démo'}</button></form></div>`;
       let otpStep = 0;
       $('#f').addEventListener('submit', async (e) => {
         e.preventDefault();
         try {
-          if (login === 'otp') {
+          if (mode === 'otp') {
             if (!otpStep) { const r = await api('POST', '/auth/otp/request', { phone: $('#login').value }); $('#code-f').classList.remove('hidden'); if (r.devCode) $('#code').value = r.devCode; otpStep = 1; return; }
             CG.setSession(await api('POST', '/auth/otp/verify', { phone: $('#login').value, code: $('#code').value, role: 'merchant_owner' }));
           } else {
@@ -55,6 +57,7 @@
           boot();
         } catch (err) { toast(err.message); }
       });
+      $('#use-pw')?.addEventListener('click', () => renderLogin(true));
       $('#demo').addEventListener('click', () => { CG.enableDemo(); demoSession(); boot(); });
     }
     function demoSession() {
