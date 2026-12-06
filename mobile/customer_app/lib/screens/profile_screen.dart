@@ -40,6 +40,8 @@ class ProfileScreen extends StatelessWidget {
             value: session.lowData,
             onChanged: (v) { session.setLowData(v); api.patch('/me', {'lowDataMode': v}); },
           ),
+          ListTile(leading: const Icon(Icons.home_outlined, color: CGColors.green600), title: Text(context.tr('my_places'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(context.tr('my_places_sub')), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/places')),
           ListTile(leading: const Icon(Icons.schedule, color: CGColors.green600), title: Text(context.tr('reservations'), style: const TextStyle(fontWeight: FontWeight.w700)),
               trailing: const Icon(Icons.chevron_right), onTap: () => context.go('/activity')),
         ])),

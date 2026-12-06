@@ -54,6 +54,7 @@ class Api {
   Future<Map<String, dynamic>> post(String path, [Object? body]) => _call(() => _dio.post(path, data: body ?? {}));
   Future<Map<String, dynamic>> patch(String path, [Object? body]) => _call(() => _dio.patch(path, data: body ?? {}));
   Future<Map<String, dynamic>> put(String path, [Object? body]) => _call(() => _dio.put(path, data: body ?? {}));
+  Future<Map<String, dynamic>> delete(String path) => _call(() => _dio.delete(path));
 
   Future<Map<String, dynamic>> _call(Future<Response<dynamic>> Function() fn) async {
     try {

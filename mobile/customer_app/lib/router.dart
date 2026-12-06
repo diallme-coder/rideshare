@@ -8,6 +8,7 @@ import 'screens/food_screens.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/package_screen.dart';
+import 'screens/places_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/ride_options_screen.dart';
 import 'screens/search_screen.dart';
@@ -35,6 +36,8 @@ GoRouter buildRouter(Session session) => GoRouter(
           ],
         ),
         GoRoute(path: '/search', builder: (_, __) => const SearchScreen()),
+        GoRoute(path: '/places', builder: (_, __) => const PlacesScreen()),
+        GoRoute(path: '/places/pick/:target', builder: (_, s) => PlacePickerScreen(target: s.pathParameters['target']!)),
         GoRoute(path: '/ride', builder: (_, __) => const RideOptionsScreen()),
         GoRoute(path: '/trip', builder: (_, __) => const TripScreen()),
         GoRoute(path: '/complete', builder: (_, __) => const CompleteScreen()),

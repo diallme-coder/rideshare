@@ -11,6 +11,42 @@ class LatLngAddress {
       LatLngAddress(lat: (j['lat'] as num).toDouble(), lng: (j['lng'] as num).toDouble(), address: j['name'] as String);
 }
 
+/// A customer's saved address. `home` and `work` are single slots that always exist in the UI
+/// (empty until set); `other` places are unlimited. The label is free text and can be renamed.
+class SavedPlace {
+  const SavedPlace({this.id, required this.kind, required this.label, this.address, this.landmark, this.lat, this.lng});
+  final String? id;
+  final String kind;
+  final String label;
+  final String? address;
+  final String? landmark;
+  final double? lat;
+  final double? lng;
+
+  bool get isEmpty => id == null;
+
+  factory SavedPlace.fromJson(Map<String, dynamic> j) => SavedPlace(
+        id: j['id'] as String,
+        kind: (j['kind'] as String?) ?? 'other',
+        label: j['label'] as String,
+        address: j['address'] as String?,
+        landmark: j['landmark'] as String?,
+        lat: (j['lat'] as num?)?.toDouble(),
+        lng: (j['lng'] as num?)?.toDouble(),
+      );
+
+  LatLngAddress toLatLngAddress() => LatLngAddress(lat: lat!, lng: lng!, address: address!, landmark: landmark);
+
+  static String slotName(String kind, String lang) =>
+      kind == 'home' ? (lang == 'en' ? 'Home' : 'Maison') : (lang == 'en' ? 'Work' : 'Bureau');
+
+  /// Home and work first (placeholders when not set), then the other places.
+  static List<SavedPlace> withSlots(Iterable<SavedPlace> places, String lang) {
+    SavedPlace slot(String kind) => places.firstWhere((p) => p.kind == kind, orElse: () => SavedPlace(kind: kind, label: slotName(kind, lang)));
+    return [slot('home'), slot('work'), ...places.where((p) => p.kind == 'other')];
+  }
+}
+
 class AppUser {
   AppUser({required this.id, required this.phone, required this.fullName, required this.role, this.language = 'fr', this.lowDataMode = false, this.rating});
   final String id;

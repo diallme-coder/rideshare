@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../state/booking.dart';
 import '../widgets/cg_map.dart';
+import 'places_screen.dart';
 import 'wallet_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -16,14 +17,28 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int? _balance;
-  List<Map<String, dynamic>> _places = [];
+  List<SavedPlace> _places = [];
 
   @override
   void initState() {
     super.initState();
     final api = context.read<Api>();
     api.get('/me/wallet').then((w) => mounted ? setState(() => _balance = (w['balance'] as num).toInt()) : null).catchError((_) => null);
-    api.get('/me/places').then((r) => mounted ? setState(() => _places = List<Map<String, dynamic>>.from(r['places'] as List)) : null).catchError((_) => null);
+    _loadPlaces();
+  }
+
+  Future<void> _loadPlaces() async {
+    try {
+      final places = await loadPlaces(context);
+      if (mounted) setState(() => _places = places);
+    } on ApiException {
+      // places are optional on the home screen
+    }
+  }
+
+  Future<void> _openPlaces(String path) async {
+    await context.push(path);
+    await _loadPlaces();
   }
 
   @override
@@ -74,15 +89,27 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 10),
             SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+              // Home and work are always offered: a dashed "+ Maison" chip until the address is set
               for (final pl in _places)
                 Padding(padding: const EdgeInsets.only(right: 8), child: ActionChip(
-                  avatar: const Icon(Icons.place_outlined, size: 16),
-                  label: Text(pl['label'] as String),
+                  avatar: Icon(pl.isEmpty ? Icons.add : placeIcon(pl.kind), size: 16, color: pl.isEmpty ? CGColors.muted : null),
+                  label: Text(pl.label, style: pl.isEmpty ? const TextStyle(color: CGColors.muted) : null),
+                  backgroundColor: pl.isEmpty ? Colors.transparent : null,
+                  side: pl.isEmpty ? const BorderSide(color: CGColors.line, width: 1.5) : null,
                   onPressed: () {
-                    booking.setDropoff(LatLngAddress(lat: (pl['lat'] as num).toDouble(), lng: (pl['lng'] as num).toDouble(), address: pl['address'] as String));
+                    if (pl.isEmpty) {
+                      _openPlaces('/places/pick/${pl.kind}');
+                      return;
+                    }
+                    booking.setDropoff(pl.toLatLngAddress());
                     context.push('/ride');
                   },
                 )),
+              ActionChip(
+                avatar: const Icon(Icons.edit_outlined, size: 16),
+                label: Text(context.tr('my_places')),
+                onPressed: () => _openPlaces('/places'),
+              ),
             ])),
             const SizedBox(height: 18),
             Text('${session.lang == 'en' ? 'Hello' : 'Bonjour'}, ${session.user?.fullName.split(' ').first ?? ''} 👋', style: Theme.of(context).textTheme.titleMedium),
