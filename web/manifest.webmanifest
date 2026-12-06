@@ -1,0 +1,11 @@
+{
+  "name": "ConakryGo",
+  "short_name": "ConakryGo",
+  "description": "Courses, moto-taxis, colis et repas à Conakry",
+  "start_url": "/app/",
+  "display": "standalone",
+  "background_color": "#F5F7F4",
+  "theme_color": "#23A35E",
+  "lang": "fr",
+  "icons": [{ "src": "/shared/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

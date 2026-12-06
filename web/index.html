@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#23A35E">
+  <title>ConakryGo — Courses, motos, colis & repas à Conakry</title>
+  <link rel="icon" href="/shared/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shared/styles.css">
+  <script src="/config.js" onerror="window.CONAKRYGO_CONFIG={apiBase:'/api/v1'}"></script>
+</head>
+<body>
+  <div class="launcher" id="root"></div>
+  <script src="/shared/core.js"></script>
+  <script>
+    (function () {
+      const { logo, serviceArt, icons, state } = CG;
+      const en = state.lang === 'en';
+      const apps = [
+        ['/app/', serviceArt.ride_car, en ? 'Customer app' : 'Application client', en ? 'Book rides, moto-taxis, packages, food & shopping. Reserve up to 7 days ahead.' : 'Courses, moto-taxis, colis, repas et courses. Réservation jusqu\'à 7 jours.'],
+        ['/driver/', serviceArt.moto_taxi, en ? 'Driver app' : 'Application chauffeur', en ? 'Go online, accept trips, PIN check, earnings & payouts.' : 'En ligne, accepter les courses, code de sécurité, gains et retraits.'],
+        ['/merchant/', serviceArt.food, en ? 'Merchant portal' : 'Portail marchand', en ? 'Live orders, menu & stock, sales analytics, Orange Money payouts.' : 'Commandes en direct, menu et stock, statistiques, retraits Orange Money.'],
+        ['/admin/', icons.grid, en ? 'Admin dashboard' : 'Tableau de bord admin', en ? 'Live ops, driver verification, disputes, call center, finance.' : 'Opérations, vérification chauffeurs, litiges, centre d\'appels, finance.'],
+        ['/super/', icons.lock, en ? 'Super admin panel' : 'Panneau super admin', en ? 'Roles & permissions, staff, pricing, zones, settings, audit.' : 'Rôles et permissions, équipe, tarifs, zones, paramètres, audit.'],
+      ];
+      document.getElementById('root').innerHTML = `
+        <div class="row between">${logo(40)}<div class="row"><div class="flag-bar"><i></i><i></i><i></i></div><span class="small muted">Conakry · Guinée</span></div></div>
+        <h1 style="font-size:40px;line-height:1.08;margin-top:44px;max-width:720px">${en ? 'Move, deliver and pay — anywhere in Conakry.' : 'Se déplacer, livrer et payer — partout à Conakry.'}</h1>
+        <p class="muted" style="font-size:17px;margin-top:12px;max-width:640px">${en ? 'Taxis, moto-taxis, packages, food and shopping. Pay with Orange Money, MTN MoMo or cash. Works on 2G with data saver mode, by SMS (1414) or by phone.' : 'Taxis, moto-taxis, colis, repas et courses. Payez par Orange Money, MTN MoMo ou en espèces. Fonctionne en 2G avec le mode économie de données, par SMS (1414) ou par téléphone.'}</p>
+        <div class="row wrap" style="gap:8px;margin-top:18px"><span class="badge" style="background:#000;color:#FF7900">Orange Money</span><span class="badge" style="background:#FFCB05;color:#000">MTN MoMo</span><span class="badge gray">${en ? 'Cash' : 'Espèces'}</span><span class="badge gray">FR · EN</span><span class="badge gray">SMS 1414</span></div>
+        <div class="launch-grid">${apps.map(([href, art, title, desc]) => `<a class="launch-card" href="${href}"><div class="ic">${art.replace('<svg', '<svg style="width:30px;height:30px;color:var(--green-600)"')}</div><h3>${title}</h3><p class="small muted">${desc}</p><span class="small bold" style="color:var(--green-600)">${en ? 'Open' : 'Ouvrir'} →</span></a>`).join('')}</div>
+        <p class="small muted" style="margin-top:28px">${en ? 'No server? Add <b>?demo=1</b> to any app URL to explore it with sample data.' : 'Pas de serveur ? Ajoutez <b>?demo=1</b> à l\'adresse d\'une application pour l\'explorer avec des données fictives.'}</p>`;
+    })();
+  </script>
+</body>
+</html>

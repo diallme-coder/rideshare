@@ -1,0 +1,684 @@
+/* ConakryGo — customer web app (mirrors the Flutter customer app). */
+(function () {
+  'use strict';
+  const { t, money, esc, icons, serviceArt, logo, avatar, api, toast, modal, $, $$, mountMap, state } = CG;
+  const root = document.getElementById('app');
+
+  const DEFAULT_PICKUP = { lat: 9.5420, lng: -13.6730, address: 'Université Gamal Abdel Nasser', landmark: 'Dixinn' };
+  const S = {
+    booking: { pickup: null, dropoff: null, service: 'moto_taxi', payment: CG.store.get('payment', 'cash'), msisdn: '', promo: '', scheduledFor: null, when: 'now' },
+    quotes: [], trip: null, driver: null, etaMin: 4, cart: { merchant: null, items: {} }, rt: null, map: null, me: null,
+  };
+  const SERVICE_LABEL = { moto_taxi: 'moto', ride_car: 'taxi', ride_comfort: 'comfort', tricycle: 'tricycle', package: 'package', food: 'food', shopping: 'shopping' };
+  const label = (s) => t(SERVICE_LABEL[s] || s);
+
+  // ------------------------------------------------------------------ router
+  const routes = {};
+  function route(name, fn) { routes[name] = fn; }
+  function go(path) { if (location.hash !== '#' + path) location.hash = path; else render(); }
+  function render() {
+    const [name, ...args] = location.hash.replace(/^#\/?/, '').split('/');
+    if (!CG.session() && name !== 'login') return go('/login');
+    const fn = routes[name || 'home'] || routes.home;
+    root.innerHTML = '';
+    fn(...args);
+    if (state.lowData) root.insertAdjacentHTML('afterbegin', `<div class="lowdata-banner" style="position:absolute;top:0;left:0;right:0;z-index:50">${icons.signal.replace('<svg', '<svg style="width:12px;height:12px;vertical-align:-1px"')} ${t('low_data')}</div>`);
+  }
+  window.addEventListener('hashchange', render);
+
+  function tabbar(active) {
+    const tab = (r, ic, k) => `<a href="#/${r}" class="${active === r ? 'active' : ''}">${icons[ic]}<span>${t(k)}</span></a>`;
+    return `<nav class="tabbar">${tab('home', 'home', 'home')}${tab('activity', 'clock', 'activity')}${tab('wallet', 'wallet', 'wallet')}${tab('profile', 'user', 'profile')}</nav>`;
+  }
+  const screen = (html, { tab = null, cls = '' } = {}) => { root.innerHTML = `<div class="screen ${tab ? '' : 'no-tab'} ${cls}">${html}</div>${tab ? tabbar(tab) : ''}`; return root.firstElementChild; };
+  const topbar = (title, back = 'home', right = '') => `<div class="topbar"><button class="icon-btn" data-back="${back}" aria-label="${t('back')}">${icons.back}</button><h2 class="grow">${esc(title)}</h2>${right}</div>`;
+  function bindBack(el) { $$('[data-back]', el).forEach((b) => b.addEventListener('click', () => go('/' + b.dataset.back))); }
+
+  // ------------------------------------------------------------------ login (phone + OTP)
+  route('login', () => {
+    const el = screen(`
+      <div style="background:linear-gradient(180deg,#E3F4EA 0%,var(--bg) 60%);padding:56px 22px 22px;flex:1;display:flex;flex-direction:column">
+        ${logo(40)}
+        <div style="margin:40px 0 26px">
+          <div class="flag-bar" style="margin-bottom:14px"><i></i><i></i><i></i></div>
+          <h1 style="font-size:32px;line-height:1.1">${t('welcome')}</h1>
+          <p class="muted" style="margin-top:8px;font-size:16px">${t('welcome_sub')}</p>
+        </div>
+        <div class="services" style="margin-bottom:26px">${['moto_taxi', 'ride_car', 'package'].map((s) => `<div class="service-tile" style="pointer-events:none"><div class="ill">${serviceArt[s]}</div>${label(s)}</div>`).join('')}</div>
+        <form id="f-phone" class="col">
+          <div class="field"><label>${t('phone_number')}</label>
+            <div class="row" style="gap:8px"><span class="input" style="width:auto;font-weight:700">🇬🇳 +224</span><input class="input lg" id="phone" inputmode="tel" placeholder="622 12 34 56" autocomplete="tel" required></div>
+          </div>
+          <button class="btn block">${t('send_code')}</button>
+        </form>
+        <form id="f-otp" class="col hidden">
+          <p class="bold">${t('enter_code')}</p>
+          <div class="otp">${'<input inputmode="numeric" maxlength="1">'.repeat(6)}</div>
+          <p class="small muted" id="dev-code"></p>
+          <button class="btn block">${t('verify')}</button>
+        </form>
+        <div class="row" style="justify-content:center;margin-top:auto;padding-top:24px;gap:14px">
+          <div class="seg" id="lang"><button data-l="fr" class="${state.lang === 'fr' ? 'active' : ''}">Français</button><button data-l="en" class="${state.lang === 'en' ? 'active' : ''}">English</button></div>
+        </div>
+        <p class="tiny muted center" style="margin-top:14px">${t('sms_booking')} : <b>TAXI Kipé A Kaloum</b> → 1414 · ${t('call_center')} : <b>620 00 00 00</b></p>
+      </div>`);
+    $$('#lang button', el).forEach((b) => b.addEventListener('click', () => { CG.setLang(b.dataset.l); render(); }));
+    let phone;
+    $('#f-phone', el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      phone = $('#phone', el).value;
+      try {
+        const r = await api('POST', '/auth/otp/request', { phone, language: state.lang });
+        $('#f-phone', el).classList.add('hidden'); $('#f-otp', el).classList.remove('hidden');
+        const inputs = $$('.otp input', el);
+        if (r.devCode) { $('#dev-code', el).textContent = (state.demo ? 'Démo' : 'Dev') + ' : ' + r.devCode; r.devCode.split('').forEach((d, i) => { inputs[i].value = d; }); }
+        inputs.forEach((inp, i) => inp.addEventListener('input', () => { if (inp.value && inputs[i + 1]) inputs[i + 1].focus(); }));
+        inputs[0].focus();
+      } catch (err) { toast(err.message); }
+    });
+    $('#f-otp', el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const code = $$('.otp input', el).map((i) => i.value).join('');
+      try {
+        const r = await api('POST', '/auth/otp/verify', { phone, code, role: 'customer', language: state.lang });
+        CG.setSession(r); go('/home');
+      } catch (err) { toast(err.message); }
+    });
+  });
+
+  // ------------------------------------------------------------------ home
+  route('home', async () => {
+    const name = (CG.session()?.user?.fullName || '').split(' ')[0];
+    const el = screen(`
+      <div class="map-wrap" style="height:330px;flex:0 0 auto"><div class="map-canvas" id="map"></div>
+        <div class="map-overlay-top">
+          <div class="card" style="padding:8px 12px;border-radius:14px">${logo(26)}</div>
+          <button class="icon-btn" id="notif" aria-label="Notifications">${icons.bell}</button>
+        </div>
+      </div>
+      <div class="screen-pad" style="margin-top:-46px;position:relative;z-index:2">
+        <div class="search-pill" id="where"><span class="sq"></span><span class="grow">${t('where_to')}</span>
+          <span class="chip" id="later" style="padding:6px 10px">${icons.clock.replace('<svg', '<svg style="width:15px;height:15px"')} ${state.lang === 'en' ? 'Later' : 'Plus tard'}</span></div>
+        <div class="row" style="gap:8px;margin-top:12px;overflow-x:auto" id="places"></div>
+        <h3 style="margin:20px 0 10px">${t('hello')}${name ? ', ' + esc(name) : ''} 👋</h3>
+        <div class="services">
+          ${['moto_taxi', 'ride_car', 'ride_comfort', 'package', 'food', 'shopping'].map((s) => `<button class="service-tile" data-s="${s}"><div class="ill">${serviceArt[s]}</div>${label(s)}</button>`).join('')}
+        </div>
+        <div class="card" style="margin-top:16px;display:flex;align-items:center;gap:14px;background:var(--forest);color:#fff">
+          <div style="width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,.12);display:grid;place-items:center;color:#FCD116">${icons.gift}</div>
+          <div class="grow"><b>${t('promo_title')}</b><div class="small" style="color:#B9D9C8">${t('promo_sub')}</div></div>
+          <button class="btn sm" id="promo" style="background:#FCD116;color:#12362A">${t('apply')}</button>
+        </div>
+        <div class="wallet-card" style="margin:16px 0 18px" id="wallet">
+          <svg class="pattern" width="180" height="180" viewBox="0 0 100 100"><g fill="none" stroke="#fff" stroke-width="3"><circle cx="50" cy="50" r="20"/><circle cx="50" cy="50" r="34"/><circle cx="50" cy="50" r="48"/></g></svg>
+          <div class="row between"><span class="small" style="color:#C8E8D5">${t('balance')}</span><div class="flag-bar"><i></i><i></i><i></i></div></div>
+          <div class="bal num" id="bal">—</div>
+          <div class="row" style="margin-top:12px;gap:8px">
+            <span class="badge" style="background:#000;color:#FF7900">Orange Money</span><span class="badge" style="background:#FFCB05;color:#000">MTN MoMo</span>
+            <span class="grow"></span><button class="btn sm" style="background:#fff;color:var(--forest)" id="topup">${icons.plus.replace('<svg', '<svg style="width:16px;height:16px"')}${t('top_up')}</button>
+          </div>
+        </div>
+      </div>`, { tab: 'home' });
+    S.map = await mountMap($('#map', el), { center: S.booking.pickup || DEFAULT_PICKUP, drivers: demoDriversAround(DEFAULT_PICKUP), mapFraction: .36 });
+    $('#where', el).addEventListener('click', (e) => { if (!e.target.closest('#later')) { S.booking.when = 'now'; S.booking.scheduledFor = null; go('/search'); } });
+    $('#later', el).addEventListener('click', () => { S.booking.when = 'later'; go('/search'); });
+    $$('[data-s]', el).forEach((b) => b.addEventListener('click', () => {
+      const s = b.dataset.s;
+      if (s === 'food' || s === 'shopping') return go('/food/' + (s === 'food' ? 'restaurant' : 'supermarket'));
+      if (s === 'package') return go('/package');
+      S.booking.service = s; go('/search');
+    }));
+    $('#promo', el).addEventListener('click', () => { S.booking.promo = 'BIENVENUE'; toast('BIENVENUE ✓'); });
+    $('#topup', el).addEventListener('click', topUpModal);
+    $('#wallet', el).addEventListener('click', (e) => { if (!e.target.closest('#topup')) go('/wallet'); });
+    api('GET', '/me/wallet').then((w) => { $('#bal', el).textContent = money(w.balance); }).catch(() => {});
+    api('GET', '/me/places').then((r) => {
+      $('#places', el).innerHTML = r.places.map((p) => `<button class="chip" data-lat="${p.lat}" data-lng="${p.lng}" data-a="${esc(p.address)}">${icons.pin.replace('<svg', '<svg style="width:15px;height:15px"')} ${esc(p.label)}</button>`).join('');
+      $$('#places .chip', el).forEach((c) => c.addEventListener('click', () => { S.booking.dropoff = { lat: +c.dataset.lat, lng: +c.dataset.lng, address: c.dataset.a }; S.booking.pickup = S.booking.pickup || DEFAULT_PICKUP; go('/ride'); }));
+    }).catch(() => {});
+    $('#notif', el).addEventListener('click', () => toast(state.lang === 'en' ? 'No new notifications' : 'Aucune nouvelle notification'));
+  });
+
+  function demoDriversAround(p) {
+    return [[.004, .003, 40], [-.003, .005, 120], [.006, -.004, 300], [-.005, -.006, 210], [.001, -.008, 80]].map(([a, b, h]) => ({ lat: p.lat + a, lng: p.lng + b, heading: h }));
+  }
+
+  // ------------------------------------------------------------------ search (pickup / destination with landmarks)
+  route('search', () => {
+    S.booking.pickup = S.booking.pickup || DEFAULT_PICKUP;
+    const el = screen(`
+      ${topbar(S.booking.when === 'later' ? (state.lang === 'en' ? 'Reserve a ride' : 'Réserver une course') : t('where_to'))}
+      <div class="screen-pad" style="padding-top:4px">
+        <div class="card row" style="align-items:stretch">
+          <div class="route-dots"><span class="a"></span><span class="l"></span><span class="b"></span></div>
+          <div class="grow col" style="gap:8px">
+            <input class="input" id="from" value="${esc(S.booking.pickup.address)}" placeholder="${t('pickup')}">
+            <input class="input" id="to" placeholder="${t('dropoff')}" value="${esc(S.booking.dropoff?.address || '')}" autofocus>
+          </div>
+        </div>
+        <p class="tiny muted" style="margin:14px 2px 6px;text-transform:uppercase;letter-spacing:.06em;font-weight:700">${t('search_place')}</p>
+        <div class="card" style="padding:4px 14px"><div class="list" id="results"></div></div>
+      </div>`);
+    bindBack(el);
+    let target = 'to';
+    const search = async (q) => {
+      const r = await api('GET', '/landmarks' + (q ? '?q=' + encodeURIComponent(q) : ''));
+      $('#results', el).innerHTML = r.landmarks.map((l) => `<div class="list-item" data-lat="${l.lat}" data-lng="${l.lng}" data-name="${esc(l.name)}" style="cursor:pointer">
+        <div style="width:36px;height:36px;border-radius:12px;background:#F1F4F2;display:grid;place-items:center">${icons.pin.replace('<svg', '<svg style="width:18px;height:18px"')}</div>
+        <div class="grow"><b>${esc(l.name)}</b><div class="small muted">Conakry</div></div></div>`).join('') || `<div class="empty">—</div>`;
+    };
+    ['from', 'to'].forEach((k) => {
+      const inp = $('#' + k, el);
+      inp.addEventListener('focus', () => { target = k; search(inp.value === DEFAULT_PICKUP.address ? '' : inp.value); });
+      inp.addEventListener('input', () => search(inp.value));
+    });
+    CG.on($('#results', el), 'click', '.list-item', (_e, it) => {
+      const p = { lat: +it.dataset.lat, lng: +it.dataset.lng, address: it.dataset.name };
+      if (target === 'from') { S.booking.pickup = p; $('#from', el).value = p.address; $('#to', el).focus(); return; }
+      S.booking.dropoff = p; go('/ride');
+    });
+    search('');
+  });
+
+  // ------------------------------------------------------------------ choose ride + payment (+ reservation)
+  route('ride', async () => {
+    const b = S.booking;
+    if (!b.dropoff) return go('/search');
+    const el = screen(`
+      <div class="map-wrap full"><div class="map-canvas" id="map"></div>
+        <div class="map-overlay-top"><button class="icon-btn" data-back="search">${icons.back}</button>
+          <div class="card small" style="padding:8px 12px;border-radius:14px;max-width:72%"><b>${esc(b.pickup.address)}</b> → ${esc(b.dropoff.address)}</div></div>
+      </div>
+      <div class="sheet" id="sheet">
+        <div class="row between"><h3>${t('choose_ride')}</h3>
+          <div class="seg" id="when"><button data-w="now" class="${b.when === 'now' ? 'active' : ''}">${state.lang === 'en' ? 'Now' : 'Maintenant'}</button><button data-w="later" class="${b.when === 'later' ? 'active' : ''}">${icons.clock.replace('<svg', '<svg style="width:14px;height:14px;vertical-align:-2px"')} ${state.lang === 'en' ? 'Reserve' : 'Réserver'}</button></div></div>
+        <div id="schedule" class="${b.when === 'later' ? '' : 'hidden'}" style="margin-top:12px"></div>
+        <div id="opts" class="col" style="gap:4px;margin-top:10px"><div class="empty">…</div></div>
+        <div class="divider"></div>
+        <div class="row between" id="pay-row" style="cursor:pointer">
+          <div class="row">${payLogo(b.payment)}<div><b>${payName(b.payment)}</b><div class="small muted">${b.promo ? 'Promo ' + esc(b.promo) : t('promo_code') + ' ?'}</div></div></div>
+          <span class="muted">›</span>
+        </div>
+        <button class="btn block" id="book" style="margin-top:14px">${t('book')}</button>
+      </div>`);
+    bindBack(el);
+    S.map = await mountMap($('#map', el), { pickup: b.pickup, dropoff: b.dropoff, mapFraction: .42, bottomPad: 420 });
+    const renderSchedule = async () => {
+      const box = $('#schedule', el);
+      const w = await api('GET', '/trips/reservations/window');
+      const min = new Date(w.min), max = new Date(w.max);
+      const days = [];
+      for (let d = new Date(min); d <= max; d = new Date(d.getTime() + 864e5)) days.push(new Date(d));
+      if (!b.scheduledFor) b.scheduledFor = new Date(min.getTime() + 8 * 3600e3).toISOString();
+      const sel = new Date(b.scheduledFor);
+      const fmtDay = (d) => d.toLocaleDateString(state.lang === 'en' ? 'en-GB' : 'fr-FR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+      const slots = []; for (let h = 5; h <= 23; h++) for (const m of [0, 30]) slots.push(`${String(h).padStart(2, '0')}:${m ? '30' : '00'}`);
+      box.innerHTML = `<div class="card flat" style="padding:12px">
+          <div class="row" style="gap:8px;overflow-x:auto;padding-bottom:6px">${days.map((d) => `<button class="chip ${d.toISOString().slice(0, 10) === sel.toISOString().slice(0, 10) ? 'active' : ''}" data-day="${d.toISOString().slice(0, 10)}">${fmtDay(d)}</button>`).join('')}</div>
+          <div class="row" style="margin-top:8px"><span class="small muted grow">${state.lang === 'en' ? 'Pickup time (Conakry)' : 'Heure de départ (Conakry)'}</span>
+            <select class="select" id="slot" style="width:auto;padding:8px 12px">${slots.map((s) => `<option ${s === sel.toISOString().slice(11, 16) ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+          <p class="tiny muted" style="margin-top:8px">${state.lang === 'en' ? `From tomorrow up to 7 days ahead · driver assigned ${w.dispatchLeadMin} min before · no surge pricing` : `De demain jusqu'à 7 jours · chauffeur assigné ${w.dispatchLeadMin} min avant · sans majoration`}</p></div>`;
+      const update = (day, slot) => {
+        const candidate = new Date(`${day}T${slot}:00Z`);
+        if (candidate < min || candidate > max) { toast(state.lang === 'en' ? 'Outside the reservation window' : 'Hors de la période de réservation'); return; }
+        b.scheduledFor = candidate.toISOString(); renderSchedule(); updateCta();
+      };
+      $$('[data-day]', box).forEach((c) => c.addEventListener('click', () => update(c.dataset.day, $('#slot', box).value)));
+      $('#slot', box).addEventListener('change', (e) => update(new Date(b.scheduledFor).toISOString().slice(0, 10), e.target.value));
+    };
+    const updateCta = () => {
+      const q = S.quotes.find((x) => x.service === b.service);
+      const when = b.when === 'later' && b.scheduledFor ? ' · ' + new Date(b.scheduledFor).toLocaleString(state.lang === 'en' ? 'en-GB' : 'fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) : '';
+      $('#book', el).textContent = `${b.when === 'later' ? (state.lang === 'en' ? 'Reserve' : 'Réserver') : t('book')} ${label(b.service)}${q ? ' · ' + money(q.total) : ''}${when}`;
+    };
+    $$('#when button', el).forEach((btn) => btn.addEventListener('click', () => {
+      b.when = btn.dataset.w; $$('#when button', el).forEach((x) => x.classList.toggle('active', x === btn));
+      $('#schedule', el).classList.toggle('hidden', b.when !== 'later');
+      if (b.when === 'later') renderSchedule(); else b.scheduledFor = null;
+      updateCta();
+    }));
+    if (b.when === 'later') renderSchedule();
+    try {
+      const r = await api('POST', '/quotes', { pickup: b.pickup, dropoff: b.dropoff, promoCode: b.promo || undefined });
+      S.quotes = r.quotes;
+      if (!S.quotes.some((q) => q.service === b.service)) b.service = S.quotes[0]?.service;
+      const draw = () => {
+        $('#opts', el).innerHTML = S.quotes.map((q) => `<div class="ride-opt ${q.service === b.service ? 'active' : ''}" data-s="${q.service}">
+          <div class="veh">${serviceArt[q.service]}</div>
+          <div class="grow"><b>${label(q.service)}</b> <span class="small muted">· ${Math.max(1, Math.round(q.durationS / 60))} ${t('min')}</span>
+            <div class="small muted">${(q.distanceM / 1000).toFixed(1)} km${q.surge > 1 ? ` · <span class="badge amber">x${q.surge}</span>` : ''}</div></div>
+          <div class="center"><div class="price num">${money(q.total)}</div>${q.discount ? `<div class="tiny muted" style="text-decoration:line-through">${money(q.subtotal)}</div>` : ''}</div></div>`).join('');
+        $$('.ride-opt', el).forEach((o) => o.addEventListener('click', () => { b.service = o.dataset.s; draw(); }));
+        updateCta();
+      };
+      draw();
+    } catch (err) { $('#opts', el).innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+    $('#pay-row', el).addEventListener('click', () => paymentModal(() => render()));
+    $('#book', el).addEventListener('click', async (e) => {
+      if (['orange_money', 'mtn_momo'].includes(b.payment) && !b.msisdn) return paymentModal(() => render());
+      e.target.disabled = true;
+      try {
+        const r = await api('POST', '/trips', { service: b.service, pickup: b.pickup, dropoff: b.dropoff, paymentMethod: b.payment, msisdn: b.msisdn || undefined,
+          promoCode: b.promo || undefined, scheduledFor: b.when === 'later' ? b.scheduledFor : undefined });
+        if (b.when === 'later') { reservedModal(r.trip); b.when = 'now'; b.scheduledFor = null; return; }
+        S.trip = r.trip; go('/trip');
+      } catch (err) { toast(err.message); e.target.disabled = false; }
+    });
+  });
+
+  function reservedModal(trip) {
+    const when = new Date(trip.scheduled_for);
+    modal(`<div class="center col" style="align-items:center">
+      <div style="width:72px;height:72px;border-radius:50%;background:var(--green-50);display:grid;place-items:center;color:var(--green-600)">${icons.check.replace('<svg', '<svg style="width:36px;height:36px"')}</div>
+      <h2>${state.lang === 'en' ? 'Ride reserved' : 'Course réservée'}</h2>
+      <p class="muted">${when.toLocaleString(state.lang === 'en' ? 'en-GB' : 'fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}</p>
+      <div class="card flat" style="width:100%"><div class="row between"><span class="muted small">Ref</span><b>${esc(trip.code)}</b></div>
+        <div class="row between" style="margin-top:6px"><span class="muted small">${t('safety_pin')}</span><b style="letter-spacing:.2em">${esc(trip.safety_pin)}</b></div>
+        <div class="row between" style="margin-top:6px"><span class="muted small">${t('total')}</span><b>${money(trip.estimated_fare)}</b></div></div>
+      <p class="small muted">${state.lang === 'en' ? 'We\'ll remind you 1 hour before. A driver is assigned 15 minutes before pickup.' : 'Rappel 1 h avant. Un chauffeur est assigné 15 minutes avant le départ.'}</p>
+      <button class="btn block" data-close id="ok">${state.lang === 'en' ? 'See my reservations' : 'Voir mes réservations'}</button></div>`,
+    { onMount: (m, close) => $('#ok', m).addEventListener('click', () => { close(); go('/activity'); }) });
+  }
+
+  const payName = (m) => ({ cash: t('cash'), orange_money: 'Orange Money', mtn_momo: 'MTN MoMo', wallet: t('wallet_pay') }[m]);
+  const payLogo = (m) => `<span class="pay-logo ${{ cash: 'cash', orange_money: 'om', mtn_momo: 'mtn', wallet: 'wallet' }[m]}">${{ cash: icons.cash.replace('<svg', '<svg style="width:20px;height:20px"'), orange_money: 'OM', mtn_momo: 'MoMo', wallet: 'CG' }[m]}</span>`;
+  function paymentModal(done) {
+    const b = S.booking;
+    modal(`<h2 style="margin-bottom:14px">${t('payment')}</h2>
+      <div class="col" style="gap:10px">${['orange_money', 'mtn_momo', 'cash', 'wallet'].map((m) => `<div class="pay-opt ${b.payment === m ? 'active' : ''}" data-m="${m}">${payLogo(m)}<div class="grow"><b>${payName(m)}</b>
+        <div class="small muted">${{ cash: state.lang === 'en' ? 'Pay the driver at the end' : 'Payez le chauffeur à l\'arrivée', orange_money: state.lang === 'en' ? 'Confirm with your OM PIN' : 'Validez avec votre code OM', mtn_momo: state.lang === 'en' ? 'Approve the USSD prompt' : 'Validez la notification USSD', wallet: state.lang === 'en' ? 'Instant, no fees' : 'Instantané, sans frais' }[m]}</div></div></div>`).join('')}</div>
+      <div class="field ${['orange_money', 'mtn_momo'].includes(b.payment) ? '' : 'hidden'}" id="msisdn-f" style="margin-top:14px"><label>${state.lang === 'en' ? 'Mobile Money number' : 'Numéro Mobile Money'}</label><input class="input" id="msisdn" inputmode="tel" value="${esc(b.msisdn || CG.session()?.user?.phone?.replace('+224', '') || '')}"></div>
+      <div class="field" style="margin-top:14px"><label>${t('promo_code')}</label><input class="input" id="promo" value="${esc(b.promo)}" placeholder="BIENVENUE"></div>
+      <button class="btn block" id="save" style="margin-top:16px">${t('confirm')}</button>`, {
+      onMount: (m, close) => {
+        $$('.pay-opt', m).forEach((o) => o.addEventListener('click', () => { b.payment = o.dataset.m; $$('.pay-opt', m).forEach((x) => x.classList.toggle('active', x === o)); $('#msisdn-f', m).classList.toggle('hidden', !['orange_money', 'mtn_momo'].includes(b.payment)); }));
+        $('#save', m).addEventListener('click', () => { b.msisdn = $('#msisdn', m).value; b.promo = $('#promo', m).value.trim().toUpperCase(); CG.store.set('payment', b.payment); close(); done?.(); });
+      },
+    });
+  }
+
+  // ------------------------------------------------------------------ live trip (searching → matched → arriving → in progress)
+  route('trip', async () => {
+    const trip = S.trip;
+    if (!trip) return go('/home');
+    const searching = ['requested', 'searching'].includes(trip.status);
+    const el = screen(`
+      <div class="map-wrap full"><div class="map-canvas" id="map"></div>
+        <div class="map-overlay-top"><button class="icon-btn" id="home">${icons.back}</button><button class="icon-btn" id="nav">${icons.nav}</button></div>
+        <div style="position:absolute;left:14px;right:14px;bottom:var(--sheet-h, 330px);z-index:4" id="toast-slot"></div>
+      </div>
+      <div class="sheet" id="sheet"></div>`);
+    $('#home', el).addEventListener('click', () => go('/home'));
+    S.map = await mountMap($('#map', el), { pickup: { lat: trip.pickup_lat, lng: trip.pickup_lng }, dropoff: { lat: trip.dropoff_lat, lng: trip.dropoff_lng }, mapFraction: .36, bottomPad: 380 });
+    const sheet = $('#sheet', el);
+    const setSheetH = () => el.style.setProperty('--sheet-h', (sheet.offsetHeight + 12) + 'px');
+
+    function drawSearching() {
+      sheet.innerHTML = `<div class="center col" style="align-items:center;padding:8px 0 4px">
+        <div class="radar"><div style="position:relative;z-index:2;width:64px;height:64px;border-radius:50%;background:#fff;display:grid;place-items:center;box-shadow:var(--shadow-1)">${serviceArt[trip.service]}</div></div>
+        <h3>${t('finding_driver')}</h3><p class="muted small">${t('finding_sub')}</p>
+        <div class="card flat" style="width:100%;text-align:left"><div class="row"><div class="route-dots"><span class="a"></span><span class="l"></span><span class="b"></span></div>
+          <div class="grow col" style="gap:14px"><div><b>${esc(trip.pickup_address)}</b></div><div><b>${esc(trip.dropoff_address)}</b></div></div><b class="num">${money(trip.estimated_fare)}</b></div></div>
+        <button class="btn outline block" id="cancel">${t('cancel')}</button></div>`;
+      $('#cancel', sheet).addEventListener('click', cancelTrip);
+      setSheetH();
+    }
+    function drawDriver(status) {
+      const d = S.driver || {};
+      const vehicle = d.vehicle || [trip.make, trip.model, trip.color].filter(Boolean).join(' ');
+      const title = status === 'arrived' ? t('arrived') : status === 'in_progress' ? t('trip_in_progress') : `${t('arriving_in')} ${S.etaMin} ${t('min')}`;
+      sheet.innerHTML = `
+        <h2 style="font-size:22px">${title}</h2>
+        <div class="row" style="margin-top:6px;gap:8px"><span class="small muted">${esc(vehicle)}</span><span class="plate">${esc(d.plate || trip.plate_number || '')}</span></div>
+        <div class="action-row" style="margin:18px 0 6px">
+          <button id="profile">${avatar(d.name || trip.driver_name, 'ringed', false, 54)}<span>${t('your_driver')}</span></button>
+          <button id="chat"><span class="circle">${icons.chat}<span class="count">2</span></span><span>${t('chat')}</span></button>
+          <button id="safety"><span class="circle">${icons.shield}</span><span>${t('safety')}</span></button>
+        </div>
+        ${status !== 'in_progress' ? `<div class="card flat row" style="background:var(--green-50);border-color:var(--green-100)"><div class="grow"><div class="small bold" style="color:var(--green-700)">${t('safety_pin')}</div><div class="tiny muted">${t('pin_hint')}</div></div>
+          <b style="font-size:24px;letter-spacing:.25em;color:var(--forest)">${esc(trip.safety_pin || '')}</b></div>` : ''}
+        <div class="list" style="margin-top:6px">
+          <div class="list-item"><span style="width:10px;height:10px;border-radius:50%;border:3px solid var(--green-500)"></span><div class="grow"><b>${esc(trip.pickup_address)}</b></div></div>
+          <div class="list-item"><span style="width:10px;height:10px;background:var(--ink);border-radius:2px"></span><div class="grow"><b>${esc(trip.dropoff_address)}</b></div><b class="num">${money(trip.estimated_fare)}</b></div>
+        </div>
+        <div class="row" style="gap:10px;margin-top:6px"><button class="btn ghost grow" id="share">${icons.share.replace('<svg', '<svg style="width:18px;height:18px"')}${t('share_trip')}</button>
+          ${status !== 'in_progress' ? `<button class="btn outline" id="cancel">${t('cancel')}</button>` : `<button class="btn danger" id="sos">SOS</button>`}</div>`;
+      $('#profile', sheet).addEventListener('click', () => driverProfileModal());
+      $('#chat', sheet).addEventListener('click', () => chatModal());
+      $('#safety', sheet).addEventListener('click', () => safetyModal());
+      $('#share', sheet).addEventListener('click', shareTrip);
+      $('#cancel', sheet)?.addEventListener('click', cancelTrip);
+      $('#sos', sheet)?.addEventListener('click', sos);
+      setSheetH();
+    }
+    function matchToast(name) {
+      const slot = $('#toast-slot', el);
+      slot.innerHTML = `<div class="toast-match">${avatar(name, 'sm')}<div><b>${t('match_title')}</b> <span>${esc(name)} ${t('match_body')}</span></div></div>`;
+      setTimeout(() => { slot.innerHTML = ''; }, 6000);
+    }
+    const drawFor = (status) => { if (['requested', 'searching'].includes(status)) drawSearching(); else drawDriver(status); };
+    drawFor(trip.status);
+
+    S.rt = CG.realtime({
+      'trip:updated': (u) => {
+        if (u.id !== trip.id) return;
+        trip.status = u.status;
+        if (u.driver) { S.driver = u.driver; trip.driver_name = u.driver.name; S.etaMin = u.etaMin || S.etaMin; matchToast(u.driver.name); S.map.update({ driver: { lat: u.driver.lat, lng: u.driver.lng, heading: 30 }, etaMin: S.etaMin }); }
+        if (u.status === 'completed') return go('/complete');
+        if (u.status === 'no_driver_found') { toast(state.lang === 'en' ? 'No driver available — try again' : 'Aucun chauffeur disponible — réessayez'); return go('/ride'); }
+        if (u.status.startsWith('cancelled')) { toast(t('cancel')); return go('/home'); }
+        drawFor(u.status);
+        if (state.demo && u.status === 'arrived') setTimeout(() => { trip.status = 'in_progress'; drawFor('in_progress'); setTimeout(() => go('/complete'), 6000); }, 5000);
+      },
+      'driver:location': (p) => { S.etaMin = p.etaMin || S.etaMin; S.map.update({ driver: { lat: p.lat, lng: p.lng, heading: p.heading }, etaMin: S.etaMin }); if (trip.status === 'accepted') { const h = $('h2', sheet); if (h) h.textContent = `${t('arriving_in')} ${S.etaMin} ${t('min')}`; } },
+      'payment:action': (a) => paymentActionModal(a),
+    });
+    S.rt.emit('trip:join', { tripId: trip.id });
+    if (searching) S.map.update({ etaMin: null });
+  });
+
+  async function cancelTrip() {
+    if (!confirm(state.lang === 'en' ? 'Cancel this trip?' : 'Annuler cette course ?')) return;
+    const r = await api('POST', `/trips/${S.trip.id}/cancel`, { reason: 'customer' });
+    if (r.cancellationFee) toast(`${state.lang === 'en' ? 'Cancellation fee' : 'Frais d\'annulation'}: ${money(r.cancellationFee)}`);
+    S.trip = null; go('/home');
+  }
+  async function shareTrip() {
+    const r = await api('POST', `/trips/${S.trip.id}/share`);
+    if (navigator.share) navigator.share({ title: 'ConakryGo', text: state.lang === 'en' ? 'Follow my trip live' : 'Suivez mon trajet en direct', url: r.url }).catch(() => {});
+    else { navigator.clipboard?.writeText(r.url); toast(state.lang === 'en' ? 'Link copied' : 'Lien copié'); }
+  }
+  async function sos() {
+    const r = await api('POST', `/trips/${S.trip.id}/sos`, {});
+    modal(`<div class="center col" style="align-items:center"><div style="width:64px;height:64px;border-radius:50%;background:#FDECEE;color:var(--red);display:grid;place-items:center">${icons.alert}</div>
+      <h2>${state.lang === 'en' ? 'Alert sent' : 'Alerte envoyée'}</h2><p class="muted">${state.lang === 'en' ? 'Our safety team and your emergency contacts have your live location.' : 'Notre équipe sécurité et vos contacts d\'urgence ont votre position en direct.'}</p>
+      <a class="btn danger block" href="tel:${r.emergencyNumber}">${icons.phone.replace('<svg', '<svg style="width:18px;height:18px"')} ${state.lang === 'en' ? 'Call police' : 'Appeler la police'} (${r.emergencyNumber})</a><button class="btn outline block" data-close>OK</button></div>`);
+  }
+  function safetyModal() {
+    modal(`<h2>${t('safety')}</h2><div class="list" style="margin-top:8px">
+      <div class="list-item"><span class="pay-logo cash">${icons.shield.replace('<svg', '<svg style="width:20px;height:20px"')}</span><div class="grow"><b>${state.lang === 'en' ? 'Verified driver' : 'Chauffeur vérifié'}</b><div class="small muted">${state.lang === 'en' ? 'License, ID & vehicle checked by ConakryGo' : 'Permis, pièce d\'identité et véhicule contrôlés'}</div></div></div>
+      <div class="list-item"><span class="pay-logo cash">${icons.lock.replace('<svg', '<svg style="width:20px;height:20px"')}</span><div class="grow"><b>${t('safety_pin')} : ${esc(S.trip.safety_pin || '')}</b><div class="small muted">${t('pin_hint')}</div></div></div>
+      <div class="list-item"><span class="pay-logo cash">${icons.share.replace('<svg', '<svg style="width:20px;height:20px"')}</span><div class="grow"><b>${t('share_trip')}</b><div class="small muted">${state.lang === 'en' ? 'Send a live link to family' : 'Envoyez un lien en direct à vos proches'}</div></div></div></div>
+      <button class="btn danger block" id="sos" style="margin-top:12px">${t('sos')}</button>`, { onMount: (m, close) => $('#sos', m).addEventListener('click', () => { close(); sos(); }) });
+  }
+  function chatModal() {
+    const d = S.driver?.name || S.trip.driver_name || '';
+    modal(`<div class="row">${avatar(d)}<div class="grow"><b>${esc(d)}</b><div class="small muted">${state.lang === 'en' ? 'Messages are translated FR ⇄ EN' : 'Messages traduits FR ⇄ EN'}</div></div><a class="icon-btn" href="tel:${esc(S.driver?.phone || '')}">${icons.phone}</a></div>
+      <div class="col" style="gap:8px;margin:16px 0">
+        <div style="align-self:flex-start;background:#F1F4F2;padding:10px 12px;border-radius:14px 14px 14px 4px;max-width:80%">${state.lang === 'en' ? 'Hello, I\'m at the main gate.' : 'Bonjour, je suis devant l\'entrée principale.'}</div>
+        <div style="align-self:flex-start;background:#F1F4F2;padding:10px 12px;border-radius:14px 14px 14px 4px;max-width:80%">${state.lang === 'en' ? 'Green Corolla, hazard lights on.' : 'Corolla verte, warnings allumés.'}</div></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${(state.lang === 'en' ? ['I\'m coming', '2 minutes please', 'Where are you?'] : ['J\'arrive', '2 minutes svp', 'Vous êtes où ?']).map((q) => `<button class="chip">${q}</button>`).join('')}</div>
+      <div class="row" style="margin-top:12px"><input class="input" placeholder="Message…"><button class="btn sm">${icons.nav.replace('<svg', '<svg style="width:16px;height:16px"')}</button></div>`);
+  }
+  function driverProfileModal() {
+    const d = S.driver || { name: S.trip.driver_name, rating: S.trip.driver_rating };
+    modal(`<div style="margin:-20px -20px 0;height:200px;border-radius:26px 26px 0 0;background:linear-gradient(135deg,#1D8D50,#12362A);display:grid;place-items:center;position:relative">
+        ${avatar(d.name, 'xl')}<button class="icon-btn" data-close style="position:absolute;right:14px;top:14px">${icons.close}</button></div>
+      <h2 style="margin-top:16px">${esc(d.name)}, ${state.lang === 'en' ? 'driver from Conakry' : 'chauffeur à Conakry'} 🇬🇳</h2>
+      <div class="row" style="margin-top:6px">${icons.starFill.replace('<svg', '<svg style="width:18px;height:18px"').repeat(5)}<span class="small muted">1 284 ${t('rides_with')}</span></div>
+      <div class="grid-3" style="grid-template-columns:repeat(3,1fr);margin:16px 0;gap:10px">${[['4,91', t('rating')], ['2019', t('driver_since')], ['FR · Pular', t('language')]].map(([v, l]) => `<div class="card flat center" style="padding:10px"><b>${v}</b><div class="tiny muted">${l}</div></div>`).join('')}</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${['Ponctuel', 'Conduite prudente', 'Voiture propre', 'Climatisation'].map((x) => `<span class="badge">${x}</span>`).join('')}</div>
+      <button class="btn block" id="fellow" style="margin-top:16px">${icons.users.replace('<svg', '<svg style="width:18px;height:18px"')} ${t('select_rider')}</button>`, {
+      onMount: (m, close) => $('#fellow', m).addEventListener('click', () => { close(); go('/riders'); }),
+    });
+  }
+
+  // "Select a fellow rider" (shared ride) — Dribbble screen 3
+  route('riders', async () => {
+    const el = screen(`${topbar(t('select_rider'), 'trip')}<div class="screen-pad"><p class="muted">${t('select_rider_sub')}</p>
+      <div id="grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:18px 10px;margin:22px 0"></div>
+      <div class="divider"></div><div class="row between"><a href="#/trip" class="bold">${t('upgrade_individual')}</a><span class="muted">+ ${money(15000)}</span></div>
+      <button class="btn block" id="invite" style="margin-top:18px">${t('invite')}</button></div>`);
+    bindBack(el);
+    const r = await api('GET', `/trips/${S.trip?.id || 'x'}/fellow-riders`);
+    const chosen = new Set([r.riders[0]?.id]);
+    const draw = () => { $('#grid', el).innerHTML = r.riders.map((x) => `<button data-id="${x.id}" style="border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;font-weight:600;font-size:13px">
+      ${chosen.has(x.id) ? avatar(x.full_name, 'lg ringed', true) : avatar(x.full_name, 'lg')}<span>${esc(x.full_name.split(' ')[0])}</span></button>`).join('');
+      $$('[data-id]', el).forEach((b) => b.addEventListener('click', () => { chosen.has(b.dataset.id) ? chosen.delete(b.dataset.id) : chosen.add(b.dataset.id); draw(); })); };
+    draw();
+    $('#invite', el).addEventListener('click', () => { toast(state.lang === 'en' ? 'Invitation sent' : 'Invitation envoyée'); go('/trip'); });
+  });
+
+  // ------------------------------------------------------------------ completion: rate, tip, pay
+  route('complete', () => {
+    const trip = S.trip || {};
+    let stars = 5, tip = 0;
+    const el = screen(`<div class="screen-pad" style="padding-top:40px">
+      <div class="center col" style="align-items:center">
+        <div style="width:76px;height:76px;border-radius:50%;background:var(--green-50);display:grid;place-items:center;color:var(--green-600)">${icons.check.replace('<svg', '<svg style="width:38px;height:38px"')}</div>
+        <h1>${t('completed')}</h1><p class="muted">${esc(trip.pickup_address)} → ${esc(trip.dropoff_address)}</p>
+        <div style="font-size:36px;font-weight:800" class="num">${money(trip.final_fare || trip.estimated_fare)}</div>
+        <span class="badge gray">${payName(trip.payment_method || 'cash')}</span>
+      </div>
+      <div class="card" style="margin-top:20px"><div class="row">${avatar(S.driver?.name || trip.driver_name)}<div class="grow"><b>${t('rate_driver')}</b><div class="small muted">${esc(S.driver?.name || trip.driver_name || '')}</div></div></div>
+        <div class="stars" id="stars" style="margin:14px 0"></div>
+        <div class="row wrap" style="gap:8px" id="tags">${(state.lang === 'en' ? ['Safe driving', 'Polite', 'Clean car', 'On time', 'Good music'] : ['Conduite prudente', 'Poli', 'Voiture propre', 'Ponctuel', 'Bonne musique']).map((x, i) => `<button class="chip" data-tag="${['safe_driving', 'polite', 'clean_car', 'on_time', 'good_music'][i]}">${x}</button>`).join('')}</div>
+        <div class="field" style="margin-top:14px"><label>${t('tip')}</label><div class="row" style="gap:8px" id="tips">${[0, 2000, 5000, 10000].map((v) => `<button class="chip ${v === 0 ? 'active' : ''}" data-tip="${v}">${v ? money(v) : '—'}</button>`).join('')}</div></div>
+      </div>
+      <button class="btn block" id="done" style="margin:18px 0 8px">${trip.payment_method && trip.payment_method !== 'cash' ? t('pay_now') + ' · ' + payName(trip.payment_method) : t('confirm')}</button>
+      <button class="btn outline block" id="issue">${t('report_issue')}</button></div>`);
+    const drawStars = () => { $('#stars', el).innerHTML = [1, 2, 3, 4, 5].map((i) => `<button data-s="${i}">${i <= stars ? icons.starFill : icons.star.replace('<svg', '<svg style="color:#D5DCD8"')}</button>`).join(''); $$('#stars button', el).forEach((b) => b.addEventListener('click', () => { stars = +b.dataset.s; drawStars(); })); };
+    drawStars();
+    $$('#tags .chip', el).forEach((c) => c.addEventListener('click', () => c.classList.toggle('active')));
+    $$('#tips .chip', el).forEach((c) => c.addEventListener('click', () => { tip = +c.dataset.tip; $$('#tips .chip', el).forEach((x) => x.classList.toggle('active', x === c)); }));
+    $('#done', el).addEventListener('click', async () => {
+      const id = trip.id || 'x';
+      await api('POST', `/trips/${id}/rate`, { stars, tags: $$('#tags .chip.active', el).map((c) => c.dataset.tag) }).catch(() => {});
+      if (tip) await api('POST', `/trips/${id}/tip`, { amount: tip }).catch(() => {});
+      if (trip.payment_method && trip.payment_method !== 'cash') {
+        const r = await api('POST', `/trips/${id}/pay`, { msisdn: S.booking.msisdn || undefined });
+        return paymentActionModal({ ...r.action, paymentId: r.payment?.id }, () => { S.trip = null; go('/home'); });
+      }
+      toast(state.lang === 'en' ? 'Thanks! See you soon' : 'Merci ! À bientôt'); S.trip = null; go('/home');
+    });
+    $('#issue', el).addEventListener('click', () => disputeModal(trip));
+  });
+
+  function paymentActionModal(action, after) {
+    if (!action || action.type === 'none') return after?.();
+    if (action.type === 'redirect') { location.href = action.url; return; }
+    modal(`<div class="center col" style="align-items:center">
+      <div class="radar" style="width:110px;height:110px"><div style="position:relative;z-index:2">${payLogo(S.booking.payment === 'mtn_momo' ? 'mtn_momo' : 'orange_money')}</div></div>
+      <h2>${t('approve_phone')}</h2><p class="muted">${t('approve_phone_sub')}</p>
+      <p class="tiny muted">USSD : ${S.booking.payment === 'mtn_momo' ? '*440#' : '#144#'}</p>
+      <button class="btn block" id="check">${state.lang === 'en' ? 'I\'ve approved' : 'J\'ai validé'}</button></div>`, {
+      dismissable: false,
+      onMount: (m, close) => $('#check', m).addEventListener('click', async () => {
+        const r = await api('POST', `/payments/${action.paymentId || 'pay-demo'}/refresh`).catch(() => ({ payment: { status: 'processing' } }));
+        if (r.payment.status === 'succeeded') { close(); toast('✓ ' + t('paid')); after?.(); } else toast(state.lang === 'en' ? 'Still waiting for approval…' : 'En attente de validation…');
+      }),
+    });
+  }
+
+  function disputeModal(trip) {
+    modal(`<h2>${t('report_issue')}</h2>
+      <div class="col" style="gap:8px;margin-top:12px" id="cats">${[['overcharge', 'Prix incorrect', 'Wrong fare'], ['lost_item', 'Objet perdu', 'Lost item'], ['driver_behavior', 'Comportement du chauffeur', 'Driver behaviour'], ['safety', 'Sécurité', 'Safety'], ['payment_issue', 'Problème de paiement', 'Payment problem']]
+      .map(([k, fr, en], i) => `<label class="pay-opt ${i === 0 ? 'active' : ''}"><input type="radio" name="cat" value="${k}" ${i === 0 ? 'checked' : ''} style="accent-color:var(--green-500)"> <b>${state.lang === 'en' ? en : fr}</b></label>`).join('')}</div>
+      <textarea class="input" id="desc" rows="4" style="margin-top:12px" placeholder="${state.lang === 'en' ? 'Describe what happened…' : 'Décrivez ce qui s\'est passé…'}"></textarea>
+      <button class="btn block" id="send" style="margin-top:12px">${state.lang === 'en' ? 'Send' : 'Envoyer'}</button>`, {
+      onMount: (m, close) => {
+        $$('#cats label', m).forEach((l) => l.addEventListener('click', () => $$('#cats label', m).forEach((x) => x.classList.toggle('active', x === l))));
+        $('#send', m).addEventListener('click', async () => {
+          try {
+            const r = await api('POST', '/disputes', { tripId: trip.id, category: $('input[name=cat]:checked', m).value, description: $('#desc', m).value || '—————————' });
+            close(); toast(`${state.lang === 'en' ? 'Ticket' : 'Ticket'} ${r.dispute.code} ✓`);
+          } catch (err) { toast(err.message); }
+        });
+      },
+    });
+  }
+
+  // ------------------------------------------------------------------ package delivery
+  route('package', () => {
+    const b = S.booking;
+    b.pickup = b.pickup || DEFAULT_PICKUP;
+    const el = screen(`${topbar(t('send_package'))}<div class="screen-pad col">
+      <div class="card row" style="align-items:center"><div style="width:56px">${serviceArt.package}</div><div><b>${state.lang === 'en' ? 'Delivered by moto in under an hour' : 'Livré à moto en moins d\'une heure'}</b><div class="small muted">${state.lang === 'en' ? 'The recipient gets a 4-digit code by SMS' : 'Le destinataire reçoit un code à 4 chiffres par SMS'}</div></div></div>
+      <div class="field"><label>${t('pickup')}</label><input class="input" id="from" value="${esc(b.pickup.address)}"></div>
+      <div class="field"><label>${t('dropoff')}</label><input class="input" id="to" list="lm" placeholder="Kipé, Bambeto, Madina…"><datalist id="lm"></datalist></div>
+      <div class="row" style="gap:10px"><div class="field grow"><label>${t('recipient')}</label><input class="input" id="rname"></div><div class="field grow"><label>${t('recipient_phone')}</label><input class="input" id="rphone" inputmode="tel" placeholder="62x xx xx xx"></div></div>
+      <div class="field"><label>${t('package_size')}</label><div class="seg" id="size"><button data-v="small" class="active">${t('small')}</button><button data-v="medium">${t('medium')}</button><button data-v="large">${t('large')}</button></div></div>
+      <div class="field"><label>${t('description')}</label><input class="input" id="desc" placeholder="${state.lang === 'en' ? 'Documents, phone, clothes…' : 'Documents, téléphone, vêtements…'}"></div>
+      <label class="row"><span class="toggle"><input type="checkbox" id="fragile"><span></span></span> ${t('fragile')}</label>
+      <button class="btn block" id="go" style="margin-bottom:20px">${t('continue')}</button></div>`);
+    bindBack(el);
+    api('GET', '/landmarks').then((r) => { $('#lm', el).innerHTML = r.landmarks.map((l) => `<option value="${esc(l.name)}">`).join(''); S._lm = r.landmarks; });
+    let size = 'small';
+    $$('#size button', el).forEach((x) => x.addEventListener('click', () => { size = x.dataset.v; $$('#size button', el).forEach((y) => y.classList.toggle('active', y === x)); }));
+    $('#go', el).addEventListener('click', async () => {
+      const lm = (S._lm || []).find((l) => l.name === $('#to', el).value) || (S._lm || [])[3];
+      if (!lm || !$('#rphone', el).value) return toast(state.lang === 'en' ? 'Destination and recipient phone required' : 'Destination et téléphone du destinataire requis');
+      try {
+        const r = await api('POST', '/trips', { service: 'package', pickup: b.pickup, dropoff: { lat: lm.lat, lng: lm.lng, address: lm.name }, paymentMethod: b.payment,
+          package: { senderName: CG.session()?.user?.fullName || 'Client', senderPhone: CG.session()?.user?.phone || '620000000', recipientName: $('#rname', el).value || 'Destinataire', recipientPhone: $('#rphone', el).value, size, description: $('#desc', el).value, isFragile: $('#fragile', el).checked } });
+        S.trip = r.trip; go('/trip');
+      } catch (err) { toast(err.message); }
+    });
+  });
+
+  // ------------------------------------------------------------------ food & shopping
+  route('food', async (category = 'restaurant') => {
+    const el = screen(`${topbar(category === 'restaurant' ? t('restaurants') : t('shopping'))}<div class="screen-pad">
+      <div class="row" style="gap:8px;overflow-x:auto;margin-bottom:12px">${[['restaurant', 'Restaurants'], ['pharmacy', 'Pharmacies'], ['supermarket', 'Supermarchés']].map(([k, l]) => `<a class="chip ${k === category ? 'active' : ''}" href="#/food/${k}">${l}</a>`).join('')}</div>
+      <div class="col" id="list"><div class="empty">…</div></div></div>`, { tab: 'home' });
+    bindBack(el);
+    const r = await api('GET', '/merchants?category=' + category);
+    $('#list', el).innerHTML = r.merchants.map((m) => `<a class="card" href="#/merchant/${m.id}" style="padding:0;overflow:hidden;color:inherit;${m.is_open ? '' : 'opacity:.55'}">
+      ${state.lowData ? '' : `<div style="height:96px;background:linear-gradient(120deg,${m.color || '#23A35E'},#12362A);display:flex;align-items:flex-end;padding:10px"><span class="badge" style="background:#fff">${m.prep_time_min + 15}-${m.prep_time_min + 30} min</span></div>`}
+      <div style="padding:12px 14px"><div class="row between"><b>${esc(m.name)}</b><span class="small bold">★ ${Number(m.rating_avg).toFixed(1)}</span></div>
+      <div class="small muted">${esc(m.description || '')}${m.is_open ? '' : ' · ' + (state.lang === 'en' ? 'Closed' : 'Fermé')}</div></div></a>`).join('') || `<div class="empty">—</div>`;
+  });
+
+  route('merchant', async (id) => {
+    const r = await api('GET', '/merchants/' + id);
+    const m = r.merchant;
+    if (S.cart.merchant?.id !== m.id) S.cart = { merchant: m, items: {} };
+    const el = screen(`${topbar(m.name, 'food/' + m.category)}<div class="screen-pad">
+      <p class="small muted">${esc(m.landmark || '')} · ★ ${Number(m.rating_avg).toFixed(1)} (${m.rating_count})</p>
+      <div class="card" style="padding:4px 14px;margin-top:12px"><div class="list" id="menu"></div></div><div style="height:90px"></div></div>
+      <div style="position:absolute;left:18px;right:18px;bottom:${16}px;z-index:30" id="cartbar"></div>`);
+    bindBack(el);
+    const draw = () => {
+      $('#menu', el).innerHTML = r.products.map((p) => { const q = S.cart.items[p.id]?.quantity || 0; return `<div class="list-item">
+        <div class="grow"><b>${esc(state.lang === 'en' ? p.name_en : p.name_fr)}</b><div class="small muted num">${money(p.price)}</div></div>
+        ${q ? `<div class="row" style="gap:8px"><button class="icon-btn" style="width:34px;height:34px" data-dec="${p.id}">${icons.minus}</button><b>${q}</b><button class="icon-btn" style="width:34px;height:34px" data-inc="${p.id}">${icons.plus}</button></div>`
+        : `<button class="btn sm ghost" data-inc="${p.id}">${t('add_to_cart')}</button>`}</div>`; }).join('');
+      const count = Object.values(S.cart.items).reduce((s, i) => s + i.quantity, 0);
+      const sum = Object.values(S.cart.items).reduce((s, i) => s + i.quantity * i.price, 0);
+      $('#cartbar', el).innerHTML = count ? `<button class="btn block dark" id="cart" style="justify-content:space-between"><span class="badge" style="background:#fff;color:var(--forest)">${count}</span>${t('cart')}<span class="num">${money(sum)}</span></button>` : '';
+      $('#cart', el)?.addEventListener('click', () => go('/cart'));
+    };
+    CG.on(el, 'click', '[data-inc]', (_e, b) => { const p = r.products.find((x) => x.id === b.dataset.inc); const it = S.cart.items[p.id] || { productId: p.id, quantity: 0, price: p.price, name: state.lang === 'en' ? p.name_en : p.name_fr }; it.quantity++; S.cart.items[p.id] = it; draw(); });
+    CG.on(el, 'click', '[data-dec]', (_e, b) => { const it = S.cart.items[b.dataset.dec]; it.quantity--; if (!it.quantity) delete S.cart.items[b.dataset.dec]; draw(); });
+    draw();
+  });
+
+  route('cart', async () => {
+    const items = Object.values(S.cart.items);
+    if (!items.length) return go('/home');
+    const delivery = S.booking.pickup || DEFAULT_PICKUP;
+    const el = screen(`${topbar(t('cart'), 'merchant/' + S.cart.merchant.id)}<div class="screen-pad col">
+      <div class="card"><b>${esc(S.cart.merchant.name)}</b><div class="list" style="margin-top:6px">${items.map((i) => `<div class="list-item"><b>${i.quantity}×</b><span class="grow">${esc(i.name)}</span><span class="num">${money(i.quantity * i.price)}</span></div>`).join('')}</div></div>
+      <div class="card"><div class="row"><span class="pay-logo cash">${icons.pin.replace('<svg', '<svg style="width:20px;height:20px"')}</span><div class="grow"><div class="small muted">${state.lang === 'en' ? 'Deliver to' : 'Livrer à'}</div><b>${esc(delivery.address)}</b></div></div>
+        <input class="input" id="notes" style="margin-top:10px" placeholder="${state.lang === 'en' ? 'Note for the restaurant / rider' : 'Note pour le restaurant / livreur'}"></div>
+      <div class="card" id="totals"><div class="empty">…</div></div>
+      <div class="row between card" id="pay" style="cursor:pointer"><div class="row">${payLogo(S.booking.payment)}<b>${payName(S.booking.payment)}</b></div><span class="muted">›</span></div>
+      <button class="btn block" id="order" style="margin-bottom:20px">${t('checkout')}</button></div>`);
+    bindBack(el);
+    const body = { merchantId: S.cart.merchant.id, kind: S.cart.merchant.category === 'restaurant' ? 'food' : 'shopping', items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })), delivery, paymentMethod: S.booking.payment };
+    const q = await api('POST', '/orders/quote', body).catch((e) => { toast(e.message); return null; });
+    if (q) $('#totals', el).innerHTML = [[t('subtotal'), q.subtotal], [t('delivery_fee'), q.deliveryFee], q.serviceFee ? [state.lang === 'en' ? 'Small basket fee' : 'Frais petit panier', q.serviceFee] : null].filter(Boolean)
+      .map(([l, v]) => `<div class="row between small" style="margin-bottom:6px"><span class="muted">${l}</span><span class="num">${money(v)}</span></div>`).join('') + `<div class="divider"></div><div class="row between"><b>${t('total')}</b><b class="num" style="font-size:18px">${money(q.total)}</b></div><div class="tiny muted" style="margin-top:6px">≈ ${q.etaMin} min</div>`;
+    $('#pay', el).addEventListener('click', () => paymentModal(() => render()));
+    $('#order', el).addEventListener('click', async () => {
+      try {
+        const r = await api('POST', '/orders', { ...body, paymentMethod: S.booking.payment, msisdn: S.booking.msisdn || undefined, notes: $('#notes', el).value || undefined });
+        S.cart = { merchant: null, items: {} };
+        if (r.action?.type && r.action.type !== 'none') return paymentActionModal({ ...r.action, paymentId: r.payment?.id }, () => go('/activity'));
+        modal(`<div class="center col" style="align-items:center"><div style="width:72px">${serviceArt.food}</div><h2>${state.lang === 'en' ? 'Order sent!' : 'Commande envoyée !'}</h2><p class="muted">${esc(r.order.code)} · ${state.lang === 'en' ? 'The restaurant is confirming' : 'Le restaurant confirme'}</p><button class="btn block" data-close>OK</button></div>`);
+        go('/home');
+      } catch (err) { toast(err.message); }
+    });
+  });
+
+  // ------------------------------------------------------------------ activity (reservations + history)
+  route('activity', async () => {
+    const el = screen(`<div class="topbar"><h2 class="grow">${t('activity')}</h2></div><div class="screen-pad">
+      <div class="row between" style="margin-bottom:8px"><h3>${state.lang === 'en' ? 'Upcoming reservations' : 'Réservations à venir'}</h3><button class="btn xs ghost" id="new-res">${icons.plus.replace('<svg', '<svg style="width:14px;height:14px"')} ${state.lang === 'en' ? 'Reserve' : 'Réserver'}</button></div>
+      <div id="res" class="col" style="gap:10px"></div>
+      <h3 style="margin:22px 0 8px">${t('history')}</h3><div class="card" style="padding:2px 14px"><div class="list" id="list"><div class="empty">…</div></div></div></div>`, { tab: 'activity' });
+    $('#new-res', el).addEventListener('click', () => { S.booking.when = 'later'; go('/search'); });
+    const [res, hist] = await Promise.all([api('GET', '/trips/reservations').catch(() => ({ reservations: [] })), api('GET', '/me/trips')]);
+    const fmtWhen = (d) => new Date(d).toLocaleString(state.lang === 'en' ? 'en-GB' : 'fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+    $('#res', el).innerHTML = res.reservations.length ? res.reservations.map((r) => `<div class="card" style="border-left:4px solid var(--green-500)">
+        <div class="row"><div style="width:44px">${serviceArt[r.service]}</div><div class="grow"><b>${fmtWhen(r.scheduled_for)}</b><div class="small muted">${esc(r.pickup_address)} → ${esc(r.dropoff_address)}</div></div><b class="num">${money(r.estimated_fare)}</b></div>
+        <div class="row between" style="margin-top:10px"><span class="small muted">${esc(r.code)} · PIN <b>${esc(r.safety_pin || '')}</b></span><button class="btn xs outline" data-cancel="${r.id}">${t('cancel')}</button></div></div>`).join('')
+      : `<div class="card flat center small muted">${state.lang === 'en' ? 'No reservations. Book a ride from tomorrow up to 7 days ahead.' : 'Aucune réservation. Réservez de demain jusqu\'à 7 jours à l\'avance.'}</div>`;
+    $$('[data-cancel]', el).forEach((b) => b.addEventListener('click', async () => { if (!confirm(state.lang === 'en' ? 'Cancel this reservation?' : 'Annuler cette réservation ?')) return; await api('POST', `/trips/${b.dataset.cancel}/cancel`, { reason: 'reservation_cancelled' }); toast('✓'); render(); }));
+    $('#list', el).innerHTML = hist.trips.length ? hist.trips.map((x) => `<div class="list-item"><div style="width:40px">${serviceArt[x.service] || ''}</div>
+      <div class="grow"><b>${esc(x.dropoff_address)}</b><div class="small muted">${CG.date(x.requested_at)} · ${CG.time(x.requested_at)} · ${esc(x.code)}</div></div>
+      <div style="text-align:right"><b class="num">${money(x.final_fare || x.estimated_fare)}</b><div>${x.status === 'completed' ? '<span class="badge">✓</span>' : '<span class="badge gray">' + (state.lang === 'en' ? 'Cancelled' : 'Annulée') + '</span>'}</div></div></div>`).join('') : `<div class="empty">${t('no_trips')}</div>`;
+  });
+
+  // ------------------------------------------------------------------ wallet
+  function topUpModal() {
+    let method = 'orange_money';
+    modal(`<h2>${t('top_up')}</h2><div class="row" style="gap:8px;margin:14px 0">${[25000, 50000, 100000, 200000].map((v, i) => `<button class="chip ${i === 1 ? 'active' : ''}" data-v="${v}">${CG.compact(v)}</button>`).join('')}</div>
+      <input class="input lg num" id="amt" value="50000" inputmode="numeric">
+      <div class="col" style="gap:8px;margin-top:12px">${['orange_money', 'mtn_momo'].map((m, i) => `<div class="pay-opt ${i ? '' : 'active'}" data-m="${m}">${payLogo(m)}<b>${payName(m)}</b></div>`).join('')}</div>
+      <input class="input" id="num" style="margin-top:12px" inputmode="tel" value="${esc(CG.session()?.user?.phone?.replace('+224', '') || '')}">
+      <button class="btn block" id="go" style="margin-top:14px">${t('top_up')}</button>`, {
+      onMount: (m, close) => {
+        $$('[data-v]', m).forEach((c) => c.addEventListener('click', () => { $('#amt', m).value = c.dataset.v; $$('[data-v]', m).forEach((x) => x.classList.toggle('active', x === c)); }));
+        $$('.pay-opt', m).forEach((o) => o.addEventListener('click', () => { method = o.dataset.m; $$('.pay-opt', m).forEach((x) => x.classList.toggle('active', x === o)); }));
+        $('#go', m).addEventListener('click', async () => {
+          const r = await api('POST', '/payments/top-up', { amount: +$('#amt', m).value, method, msisdn: $('#num', m).value });
+          close(); S.booking.payment = method; paymentActionModal({ ...r.action, paymentId: r.payment?.id }, () => render());
+        });
+      },
+    });
+  }
+  route('wallet', async () => {
+    const el = screen(`<div class="topbar"><h2 class="grow">${t('wallet')}</h2></div><div class="screen-pad">
+      <div class="wallet-card"><div class="row between"><span class="small" style="color:#C8E8D5">${t('balance')}</span><div class="flag-bar"><i></i><i></i><i></i></div></div><div class="bal num" id="bal">—</div>
+        <div class="row" style="margin-top:14px;gap:8px"><button class="btn sm" style="background:#fff;color:var(--forest)" id="topup">${t('top_up')}</button><span class="small" style="color:#C8E8D5">Orange Money · MTN MoMo</span></div></div>
+      <h3 style="margin:20px 0 8px">${t('payment')}</h3>
+      <div class="col" style="gap:8px">${['orange_money', 'mtn_momo', 'cash'].map((m) => `<div class="pay-opt ${S.booking.payment === m ? 'active' : ''}" data-m="${m}">${payLogo(m)}<b class="grow">${payName(m)}</b>${S.booking.payment === m ? '<span class="badge">Par défaut</span>' : ''}</div>`).join('')}</div>
+      <h3 style="margin:20px 0 8px">${t('history')}</h3><div class="card" style="padding:2px 14px"><div class="list" id="list"></div></div></div>`, { tab: 'wallet' });
+    $('#topup', el).addEventListener('click', topUpModal);
+    $$('.pay-opt', el).forEach((o) => o.addEventListener('click', () => { S.booking.payment = o.dataset.m; CG.store.set('payment', o.dataset.m); render(); }));
+    const w = await api('GET', '/me/wallet');
+    $('#bal', el).textContent = money(w.balance);
+    const reason = { top_up: 'Recharge', purchase: 'Paiement', refund: 'Remboursement', promo: 'Promo' };
+    $('#list', el).innerHTML = w.entries.map((e) => `<div class="list-item"><span class="pay-logo ${e.direction === 'credit' ? 'cash' : 'wallet'}" style="width:34px;height:34px">${e.direction === 'credit' ? icons.plus.replace('<svg', '<svg style="width:16px"') : icons.minus.replace('<svg', '<svg style="width:16px"')}</span>
+      <div class="grow"><b>${esc(e.memo || reason[e.reason] || e.reason)}</b><div class="small muted">${CG.date(e.created_at)}</div></div><b class="num" style="color:${e.direction === 'credit' ? 'var(--green-600)' : 'var(--ink)'}">${e.direction === 'credit' ? '+' : '−'}${money(e.amount)}</b></div>`).join('') || `<div class="empty">—</div>`;
+  });
+
+  // ------------------------------------------------------------------ profile & settings
+  route('profile', () => {
+    const u = CG.session()?.user || {};
+    const el = screen(`<div class="topbar"><h2 class="grow">${t('profile')}</h2></div><div class="screen-pad col">
+      <div class="card row">${avatar(u.fullName, 'lg')}<div class="grow"><h3>${esc(u.fullName)}</h3><div class="small muted">${esc(u.phone || '')}</div></div><span class="badge">★ ${u.rating || '5.0'}</span></div>
+      <div class="card" style="padding:4px 16px"><div class="list">
+        <div class="list-item">${icons.globe.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<b class="grow">${t('language')}</b><div class="seg" id="lang"><button data-l="fr" class="${state.lang === 'fr' ? 'active' : ''}">FR</button><button data-l="en" class="${state.lang === 'en' ? 'active' : ''}">EN</button></div></div>
+        <div class="list-item">${icons.signal.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<div class="grow"><b>${t('low_data')}</b><div class="small muted">${t('low_data_sub')}</div></div><label class="toggle"><input type="checkbox" id="low" ${state.lowData ? 'checked' : ''}><span></span></label></div>
+        <a class="list-item" href="#/activity" style="color:inherit">${icons.clock.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<b class="grow">${state.lang === 'en' ? 'My reservations' : 'Mes réservations'}</b><span class="muted">›</span></a>
+        <div class="list-item">${icons.users.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<b class="grow">${t('emergency_contacts')}</b><span class="muted">›</span></div>
+      </div></div>
+      <div class="card" style="background:var(--green-50);box-shadow:none"><div class="row" style="align-items:flex-start">${icons.sms.replace('<svg', '<svg style="width:24px;height:24px;color:var(--green-700);flex:0 0 auto"')}<div>
+        <b>${t('sms_booking')} — 1414</b><div class="small" style="margin-top:4px;line-height:1.6">TAXI Kipé A Kaloum<br>MOTO Madina A Bambeto DEMAIN 7H30<br>COLIS Madina A Kipé 622123456<br>STATUT · ANNULER · AIDE</div></div></div></div>
+      <a class="card row" href="tel:+224620000000" style="color:inherit">${icons.headset.replace('<svg', '<svg style="width:24px;height:24px;color:var(--green-700)"')}<div class="grow"><b>${t('call_center')}</b><div class="small muted">620 00 00 00 · 6h–23h · Français, Pular, Malinké, Soussou</div></div></a>
+      <button class="btn outline block" id="logout">${t('logout')}</button>
+      ${state.demo ? `<p class="tiny muted center">${t('demo_mode')}</p>` : ''}<div style="height:10px"></div></div>`, { tab: 'profile' });
+    $$('#lang button', el).forEach((b) => b.addEventListener('click', () => { CG.setLang(b.dataset.l); api('PATCH', '/me', { language: b.dataset.l }).catch(() => {}); render(); }));
+    $('#low', el).addEventListener('change', (e) => { CG.setLowData(e.target.checked); api('PATCH', '/me', { lowDataMode: e.target.checked }).catch(() => {}); render(); });
+    $('#logout', el).addEventListener('click', () => { CG.setSession(null); go('/login'); });
+  });
+
+  // ------------------------------------------------------------------ boot
+  document.addEventListener('DOMContentLoaded', () => {
+    if (state.demo && !CG.session()) CG.setSession({ user: { id: 'demo-customer', fullName: 'Aïssatou Bah', phone: '+224622100001', rating: 4.92 }, accessToken: 'demo' });
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+    render();
+  });
+})();

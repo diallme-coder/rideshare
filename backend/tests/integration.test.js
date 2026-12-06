@@ -1,0 +1,194 @@
+'use strict';
+
+/**
+ * End-to-end API test against a real PostgreSQL database.
+ * Runs in CI (see .github/workflows/ci.yml) or locally with:
+ *   DATABASE_URL=postgres://... npm run db:setup && INTEGRATION=1 npm test
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const enabled = process.env.INTEGRATION === '1';
+
+test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated + seeded DATABASE_URL' }, async (t) => {
+  const request = require('supertest');
+  const bcrypt = require('bcryptjs');
+  const db = require('../src/db');
+  const { createApp } = require('../src/app');
+  const app = createApp();
+  const api = (method, path, token) => {
+    const r = request(app)[method](`/api/v1${path}`);
+    return token ? r.set('Authorization', `Bearer ${token}`) : r;
+  };
+  t.after(() => db.pool.end());
+
+  async function otpLogin(phone, role = 'customer', fullName = 'Test User') {
+    const r1 = await api('post', '/auth/otp/request').send({ phone });
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    const r2 = await api('post', '/auth/otp/verify').send({ phone, code: r1.body.devCode, role, fullName });
+    assert.equal(r2.status, 200, JSON.stringify(r2.body));
+    return r2.body;
+  }
+
+  const pickup = { lat: 9.5375, lng: -13.6775, address: 'Dixinn, Conakry', landmark: 'Université Gamal' };
+  const dropoff = { lat: 9.5880, lng: -13.6450, address: 'Bambeto, Ratoma' };
+
+  await t.test('public config, landmarks, quotes', async () => {
+    const c = await api('get', '/config');
+    assert.equal(c.status, 200);
+    assert.equal(c.body.currency, 'GNF');
+    const l = await api('get', '/landmarks?q=bambeto');
+    assert.equal(l.body.best, 'BAMBETO');
+    const q = await api('post', '/quotes').send({ pickup, dropoff });
+    assert.equal(q.status, 200, JSON.stringify(q.body));
+    assert.ok(q.body.quotes.find((x) => x.service === 'moto_taxi').total < q.body.quotes.find((x) => x.service === 'ride_car').total);
+    const out = await api('post', '/quotes').send({ pickup, dropoff: { lat: 14.69, lng: -17.44, address: 'Dakar' } });
+    assert.equal(out.status, 400);
+  });
+
+  let customer, driver;
+  await t.test('ride: book → dispatch → accept → PIN → complete → rate → settle', async () => {
+    customer = await otpLogin('+224622999001', 'customer', 'Kadiatou Test');
+    driver = await otpLogin('+224622200001', 'driver'); // seeded, approved, car
+    const on = await api('post', '/driver/status', driver.accessToken).send({ online: true, lat: 9.5370, lng: -13.6780 });
+    assert.equal(on.status, 200, JSON.stringify(on.body));
+
+    const create = await api('post', '/trips', customer.accessToken).send({ service: 'ride_car', pickup, dropoff, paymentMethod: 'cash', promoCode: 'BIENVENUE' });
+    assert.equal(create.status, 201, JSON.stringify(create.body));
+    const trip = create.body.trip;
+    assert.equal(trip.status, 'searching');
+    assert.ok(trip.discount > 0, 'welcome promo applied');
+
+    const offer = await api('get', '/driver/offers/current', driver.accessToken);
+    assert.equal(offer.body.offer?.trip_id, trip.id);
+    const acc = await api('post', `/driver/offers/${trip.id}/accept`, driver.accessToken);
+    assert.equal(acc.status, 200, JSON.stringify(acc.body));
+    assert.equal(acc.body.trip.safety_pin, undefined, 'driver must not see the PIN');
+
+    const dup = await api('post', '/trips', customer.accessToken).send({ service: 'moto_taxi', pickup, dropoff });
+    assert.equal(dup.status, 409, 'second active ride rejected');
+
+    assert.equal((await api('post', `/driver/trips/${trip.id}/arrived`, driver.accessToken).send({})).status, 200);
+    const badPin = await api('post', `/driver/trips/${trip.id}/start`, driver.accessToken).send({ pin: trip.safety_pin === '0000' ? '1111' : '0000' });
+    assert.equal(badPin.status, 400);
+    const start = await api('post', `/driver/trips/${trip.id}/start`, driver.accessToken).send({ pin: trip.safety_pin });
+    assert.equal(start.status, 200, JSON.stringify(start.body));
+    const done = await api('post', `/driver/trips/${trip.id}/complete`, driver.accessToken).send({});
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(done.body.trip.status, 'completed');
+    assert.equal(done.body.trip.payment_status, 'succeeded');
+
+    const rate = await api('post', `/trips/${trip.id}/rate`, customer.accessToken).send({ stars: 5, tags: ['polite'] });
+    assert.equal(rate.status, 201);
+    const me = await api('get', '/driver/me', driver.accessToken);
+    assert.ok(me.body.wallet.balance < 0, 'cash trip: commission owed by driver');
+    const earnings = await api('get', '/driver/earnings?period=today', driver.accessToken);
+    assert.equal(earnings.body.trips >= 1, true);
+  });
+
+  await t.test('reservations: tomorrow..+7 days, listed, not dispatched, cancellable', async () => {
+    const tomorrow = new Date(); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1); tomorrow.setUTCHours(8, 30, 0, 0);
+    const win = await api('get', '/trips/reservations/window', customer.accessToken);
+    assert.equal(win.status, 200);
+    const tooSoon = await api('post', '/trips', customer.accessToken).send({ service: 'ride_car', pickup, dropoff, scheduledFor: new Date(Date.now() + 3600e3).toISOString() });
+    assert.equal(tooSoon.status, 400);
+    assert.equal(tooSoon.body.error.code, 'RESERVATION_WINDOW');
+    const tooFar = await api('post', '/trips', customer.accessToken).send({ service: 'ride_car', pickup, dropoff, scheduledFor: new Date(Date.now() + 8 * 864e5).toISOString() });
+    assert.equal(tooFar.status, 400);
+    const r = await api('post', '/trips', customer.accessToken).send({ service: 'ride_comfort', pickup, dropoff, scheduledFor: tomorrow.toISOString() });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.trip.status, 'requested', 'reservation is not dispatched yet');
+    assert.equal(Number(r.body.trip.surge_multiplier), 1);
+    const list = await api('get', '/trips/reservations', customer.accessToken);
+    assert.ok(list.body.reservations.some((x) => x.id === r.body.trip.id));
+    const later = new Date(tomorrow.getTime() + 3600e3);
+    assert.equal((await api('patch', `/trips/${r.body.trip.id}/schedule`, customer.accessToken).send({ scheduledFor: later.toISOString() })).status, 200);
+    const cancel = await api('post', `/trips/${r.body.trip.id}/cancel`, customer.accessToken).send({ reason: 'plans changed' });
+    assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
+    assert.equal(cancel.body.trip.status, 'cancelled_by_customer');
+  });
+
+  await t.test('package delivery requires the recipient OTP', async () => {
+    const motoDriver = await otpLogin('+224622200002', 'driver');
+    await api('post', '/driver/status', motoDriver.accessToken).send({ online: true, lat: 9.5410, lng: -13.6650 });
+    const create = await api('post', '/trips', customer.accessToken).send({
+      service: 'package', pickup, dropoff, paymentMethod: 'cash',
+      package: { senderName: 'Kadiatou', senderPhone: '622999001', recipientName: 'Alpha', recipientPhone: '628112233', size: 'small' },
+    });
+    assert.equal(create.status, 201, JSON.stringify(create.body));
+    const id = create.body.trip.id;
+    const offered = await api('get', '/driver/offers/current', motoDriver.accessToken);
+    const who = offered.body.offer ? motoDriver : driver;
+    await api('post', `/driver/offers/${id}/accept`, who.accessToken);
+    await api('post', `/driver/trips/${id}/arrived`, who.accessToken).send({});
+    assert.equal((await api('post', `/driver/trips/${id}/start`, who.accessToken).send({})).status, 200);
+    assert.equal((await api('post', `/driver/trips/${id}/complete`, who.accessToken).send({ deliveryOtp: create.body.trip.delivery_otp === '0000' ? '1111' : '0000' })).status, 400);
+    const ok = await api('post', `/driver/trips/${id}/complete`, who.accessToken).send({ deliveryOtp: create.body.trip.delivery_otp });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  });
+
+  await t.test('SMS booking: quote → OUI → trip created', async () => {
+    process.env.SMS_WEBHOOK_SECRET = process.env.SMS_WEBHOOK_SECRET || 'test-secret';
+    require('../src/config').sms.webhookSecret = process.env.SMS_WEBHOOK_SECRET;
+    const s = `?secret=${process.env.SMS_WEBHOOK_SECRET}`;
+    const q = await api('post', `/sms/inbound${s}`).send({ from: '+224622777001', text: 'MOTO Madina A Kipe' });
+    assert.equal(q.status, 200, JSON.stringify(q.body));
+    assert.match(q.body.reply, /OUI/);
+    const c = await api('post', `/sms/inbound${s}`).send({ from: '+224622777001', text: 'oui' });
+    assert.match(c.body.reply, /Ref CG-/);
+    const st = await api('post', `/sms/inbound${s}`).send({ from: '+224622777001', text: 'STATUT' });
+    assert.match(st.body.reply, /CG-/);
+    const bad = await api('post', '/sms/inbound?secret=nope').send({ from: '+224622777001', text: 'AIDE' });
+    assert.equal(bad.status, 401);
+  });
+
+  await t.test('food order: merchant accepts → delivery trip dispatched', async () => {
+    const m = await api('get', '/merchants?category=restaurant');
+    const merchant = m.body.merchants.find((x) => x.slug === 'chez-fatou');
+    const menu = await api('get', `/merchants/${merchant.id}`);
+    const product = menu.body.products[0];
+    const order = await api('post', '/orders', customer.accessToken).send({
+      merchantId: merchant.id, kind: 'food', items: [{ productId: product.id, quantity: 2 }],
+      delivery: { lat: 9.5600, lng: -13.6550, address: 'Hamdallaye' }, paymentMethod: 'cash',
+    });
+    assert.equal(order.status, 201, JSON.stringify(order.body));
+    const owner = await otpLogin('+224622300001', 'merchant_owner');
+    const list = await api('get', '/merchant/orders?status=pending', owner.accessToken);
+    assert.ok(list.body.orders.some((o) => o.id === order.body.order.id));
+    const acc = await api('post', `/merchant/orders/${order.body.order.id}/status`, owner.accessToken).send({ status: 'accepted' });
+    assert.equal(acc.status, 200, JSON.stringify(acc.body));
+    const trip = await db.one('SELECT t.service, t.status FROM orders o JOIN trips t ON t.id=o.trip_id WHERE o.id=$1', [order.body.order.id]);
+    assert.equal(trip.service, 'food');
+    const analytics = await api('get', '/merchant/analytics', owner.accessToken);
+    assert.equal(analytics.status, 200);
+  });
+
+  await t.test('staff: RBAC, admin overview, super admin roles, call-center booking', async () => {
+    const hash = await bcrypt.hash('correct horse battery staple', 4);
+    await db.query(`INSERT INTO users (phone, email, full_name, role, password_hash) VALUES
+      ('+224620000901','super@test.gn','Super','super_admin',$1), ('+224620000902','agent@test.gn','Agent','call_center_agent',$1)
+      ON CONFLICT (phone) DO NOTHING`, [hash]);
+    const sa = (await api('post', '/auth/login').send({ login: 'super@test.gn', password: 'correct horse battery staple' })).body;
+    const ag = (await api('post', '/auth/login').send({ login: 'agent@test.gn', password: 'correct horse battery staple' })).body;
+    assert.ok(sa.accessToken && ag.accessToken);
+
+    assert.equal((await api('get', '/admin/overview', sa.accessToken)).status, 200);
+    assert.equal((await api('get', '/super/roles', sa.accessToken)).status, 200);
+    assert.equal((await api('get', '/super/roles', ag.accessToken)).status, 403, 'agent cannot manage roles');
+    assert.equal((await api('get', '/admin/overview', customer.accessToken)).status, 403, 'customers are not staff');
+    assert.equal((await api('get', '/admin/analytics', sa.accessToken)).status, 200);
+
+    const booking = await api('post', '/callcenter/trips', ag.accessToken).send({
+      callerPhone: '628445566', callerName: 'Mariama', service: 'moto_taxi', pickup: { text: 'Marché Madina' }, dropoff: { text: 'Kipé' },
+    });
+    assert.equal(booking.status, 201, JSON.stringify(booking.body));
+    assert.equal(booking.body.trip.channel, 'call_center');
+
+    const dispute = await api('post', '/disputes', customer.accessToken).send({ tripId: (await db.one(`SELECT id FROM trips WHERE customer_id=(SELECT id FROM users WHERE phone='+224622999001') AND status='completed' AND service='ride_car' LIMIT 1`)).id, category: 'overcharge', description: 'Le prix était plus élevé que prévu.' });
+    assert.equal(dispute.status, 201, JSON.stringify(dispute.body));
+    const resolve = await api('post', `/admin/disputes/${dispute.body.dispute.id}/resolve`, sa.accessToken).send({ outcome: 'resolved', resolution: 'Remboursement partiel', refundAmount: 2000 });
+    assert.equal(resolve.status, 200, JSON.stringify(resolve.body));
+    const wallet = await api('get', '/me/wallet', customer.accessToken);
+    assert.equal(wallet.body.balance, 2000);
+  });
+});

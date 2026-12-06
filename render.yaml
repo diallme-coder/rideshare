@@ -1,0 +1,83 @@
+# Render Blueprint — API + web apps (one web service), PostgreSQL, Redis (Key Value).
+# Secrets marked `sync: false` are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: conakrygo-api
+    runtime: node
+    region: frankfurt            # closest Render region to West Africa
+    plan: starter
+    rootDir: backend
+    buildCommand: npm install --omit=dev
+    preDeployCommand: node scripts/migrate.js && node scripts/seed.js
+    startCommand: node src/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SEED_DEMO
+        value: "false"
+      - key: DATABASE_URL
+        fromDatabase: { name: conakrygo-db, property: connectionString }
+      - key: DATABASE_SSL
+        value: "false"
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: conakrygo-redis, property: connectionString }
+      - key: JWT_SECRET
+        generateValue: true
+      - key: OTP_DEV_ECHO
+        value: "false"
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: GOOGLE_MAPS_BROWSER_KEY
+        sync: false
+      - key: GOOGLE_MAPS_SERVER_KEY
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false
+      - key: OM_CLIENT_ID
+        sync: false
+      - key: OM_CLIENT_SECRET
+        sync: false
+      - key: OM_MERCHANT_KEY
+        sync: false
+      - key: OM_COUNTRY_PATH
+        sync: false
+      - key: OM_CURRENCY
+        value: GNF
+      - key: MOMO_BASE_URL
+        value: https://proxy.momoapi.mtn.com
+      - key: MOMO_TARGET_ENV
+        value: mtnguineaconakry
+      - key: MOMO_CURRENCY
+        value: GNF
+      - key: MOMO_COLLECTION_SUBSCRIPTION_KEY
+        sync: false
+      - key: MOMO_COLLECTION_API_USER
+        sync: false
+      - key: MOMO_COLLECTION_API_KEY
+        sync: false
+      - key: MOMO_CALLBACK_SECRET
+        generateValue: true
+      - key: SMS_PROVIDER
+        value: orange
+      - key: SMS_WEBHOOK_SECRET
+        generateValue: true
+      - key: ORANGE_SMS_CLIENT_ID
+        sync: false
+      - key: ORANGE_SMS_CLIENT_SECRET
+        sync: false
+
+  - type: keyvalue
+    name: conakrygo-redis
+    region: frankfurt
+    plan: starter
+    ipAllowList: []
+
+databases:
+  - name: conakrygo-db
+    region: frankfurt
+    plan: basic-1gb
+    databaseName: conakrygo
+    user: conakrygo

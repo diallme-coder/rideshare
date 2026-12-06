@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suivi de trajet — ConakryGo</title>
+  <link rel="icon" href="/shared/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shared/styles.css">
+  <script src="/config.js" onerror="window.CONAKRYGO_CONFIG={apiBase:'/api/v1'}"></script>
+</head>
+<body>
+  <div class="phone-shell"><div class="phone" id="app">
+    <div class="map-wrap full"><div class="map-canvas" id="map"></div></div>
+    <div class="sheet" id="sheet"><div class="empty">…</div></div>
+  </div></div>
+  <script src="/shared/core.js"></script>
+  <script>
+    (async function () {
+      const { esc, mountMap, logo, avatar, $ } = CG;
+      const token = location.pathname.split('/').pop();
+      let map;
+      async function refresh() {
+        try {
+          const r = await fetch('/api/v1/track/' + encodeURIComponent(token)).then((x) => { if (!x.ok) throw new Error(); return x.json(); });
+          const t = r.trip;
+          const opts = { pickup: { lat: t.pickup_lat, lng: t.pickup_lng }, dropoff: { lat: t.dropoff_lat, lng: t.dropoff_lng }, driver: t.driver_lat ? { lat: t.driver_lat, lng: t.driver_lng } : null, mapFraction: .45 };
+          if (!map) map = await mountMap($('#map'), opts); else map.update(opts);
+          $('#sheet').innerHTML = `${logo(26)}<h2 style="margin-top:12px">${esc(t.code)}</h2>
+            <p class="muted">${esc(t.pickup_address)} → ${esc(t.dropoff_address)}</p>
+            ${t.driver_name ? `<div class="row" style="margin-top:12px">${avatar(t.driver_name)}<div><b>${esc(t.driver_name)}</b><div class="small muted">${esc([t.make, t.model, t.color].filter(Boolean).join(' '))} <span class="plate">${esc(t.plate_number || '')}</span></div></div></div>` : ''}
+            <p class="small muted" style="margin-top:12px">Statut : <b>${esc(t.status)}</b> · mis à jour toutes les 15 s</p>`;
+        } catch {
+          $('#sheet').innerHTML = `${logo(26)}<p class="muted" style="margin-top:12px">Ce lien de suivi a expiré.</p>`;
+        }
+      }
+      await refresh();
+      setInterval(refresh, 15000);
+    })();
+  </script>
+</body>
+</html>

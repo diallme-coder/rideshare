@@ -1,0 +1,32 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+**/local.properties
+**/Maps.xcconfig
+**/google-services.json
+**/GoogleService-Info.plist
+*.keystore
+*.jks
+
+# Node
+node_modules/
+npm-debug.log*
+coverage/
+
+# Flutter / Dart
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/build/
+**/.packages
+**/pubspec.lock.bak
+mobile/*/android/
+mobile/*/ios/
+!mobile/*/android/.gitkeep
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.log

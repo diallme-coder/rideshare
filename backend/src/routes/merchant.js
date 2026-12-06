@@ -1,0 +1,186 @@
+'use strict';
+
+const express = require('express');
+const db = require('../db');
+const { ah, AppError, notFound } = require('../lib/errors');
+const { validate } = require('../middleware/common');
+const { authenticate, requireAnyPermission, requirePermission } = require('../middleware/auth');
+const orders = require('../services/orders');
+const { normalizeGuineaPhone } = require('../lib/phone');
+const { z, idParam, uuid, pagination } = require('./schemas');
+
+const router = express.Router();
+router.use(authenticate, requireAnyPermission('merchant.own.orders', 'merchant.own.manage'));
+
+/** Resolve the merchant the user works for (owner or staff). ?merchantId= selects among several. */
+router.use(ah(async (req, _res, next) => {
+  const wanted = req.query.merchantId || req.headers['x-merchant-id'] || null;
+  const m = await db.one(
+    `SELECT m.* FROM merchants m LEFT JOIN merchant_staff s ON s.merchant_id=m.id AND s.user_id=$1
+      WHERE (m.owner_id=$1 OR s.user_id IS NOT NULL) AND ($2::uuid IS NULL OR m.id=$2) ORDER BY m.created_at LIMIT 1`,
+    [req.user.id, wanted]);
+  if (!m && req.method === 'POST' && req.path === '/register') return next();
+  if (!m) throw notFound('merchant');
+  req.merchant = m;
+  next();
+}));
+
+// Owners register their store (pending approval by admins)
+router.post('/register', requirePermission('merchant.own.manage'), validate({
+  body: z.object({
+    name: z.string().min(2).max(80), category: z.enum(['restaurant', 'grocery', 'pharmacy', 'supermarket', 'electronics', 'fashion', 'other']),
+    phone: z.string().min(8).max(20), address: z.string().min(3).max(200), landmark: z.string().max(200).optional(),
+    lat: z.number(), lng: z.number(), description: z.string().max(500).optional(),
+  }),
+}), ah(async (req, res) => {
+  const b = req.body;
+  const slug = `${b.name}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Date.now().toString(36);
+  const zone = await require('../services/trips').zoneFor(b);
+  const m = await db.one(
+    `INSERT INTO merchants (owner_id, name, slug, category, phone, address, landmark, lat, lng, description, zone_id, payout_phone)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$5) RETURNING *`,
+    [req.user.id, b.name, slug, b.category, normalizeGuineaPhone(b.phone) || b.phone, b.address, b.landmark || null, b.lat, b.lng, b.description || null, zone?.id || null]);
+  res.status(201).json({ merchant: m });
+}));
+
+router.get('/me', (req, res) => res.json({ merchant: req.merchant }));
+
+router.patch('/me', requirePermission('merchant.own.manage'), validate({
+  body: z.object({
+    isOpen: z.boolean().optional(), description: z.string().max(500).optional(), prepTimeMin: z.number().int().min(5).max(120).optional(),
+    minOrder: z.number().int().min(0).optional(), openingHours: z.record(z.array(z.tuple([z.string(), z.string()]))).optional(),
+    logoUrl: z.string().max(500).optional(), coverUrl: z.string().max(500).optional(),
+    payoutMethod: z.enum(['orange_money', 'mtn_momo']).optional(), payoutPhone: z.string().min(8).max(20).optional(),
+  }),
+}), ah(async (req, res) => {
+  const b = req.body;
+  const m = await db.one(
+    `UPDATE merchants SET is_open=coalesce($2,is_open), description=coalesce($3,description), prep_time_min=coalesce($4,prep_time_min),
+       min_order=coalesce($5,min_order), opening_hours=coalesce($6,opening_hours), logo_url=coalesce($7,logo_url),
+       cover_url=coalesce($8,cover_url), payout_method=coalesce($9,payout_method), payout_phone=coalesce($10,payout_phone)
+     WHERE id=$1 RETURNING *`,
+    [req.merchant.id, b.isOpen, b.description, b.prepTimeMin, b.minOrder, b.openingHours ? JSON.stringify(b.openingHours) : null,
+      b.logoUrl, b.coverUrl, b.payoutMethod, b.payoutPhone ? normalizeGuineaPhone(b.payoutPhone) : null]);
+  res.json({ merchant: m });
+}));
+
+// ---- Catalogue ----
+router.get('/categories', ah(async (req, res) => {
+  res.json({ categories: await db.many('SELECT * FROM product_categories WHERE merchant_id=$1 ORDER BY sort_order', [req.merchant.id]) });
+}));
+router.post('/categories', requirePermission('merchant.own.menu'), validate({
+  body: z.object({ nameFr: z.string().min(1).max(60), nameEn: z.string().min(1).max(60), sortOrder: z.number().int().optional() }),
+}), ah(async (req, res) => {
+  const c = await db.one('INSERT INTO product_categories (merchant_id, name_fr, name_en, sort_order) VALUES ($1,$2,$3,$4) RETURNING *',
+    [req.merchant.id, req.body.nameFr, req.body.nameEn, req.body.sortOrder || 0]);
+  res.status(201).json({ category: c });
+}));
+
+const productBody = z.object({
+  categoryId: uuid.nullable().optional(), nameFr: z.string().min(1).max(100), nameEn: z.string().min(1).max(100),
+  descriptionFr: z.string().max(500).optional(), descriptionEn: z.string().max(500).optional(),
+  price: z.number().int().min(0).max(100000000), imageUrl: z.string().max(500).optional(), isAvailable: z.boolean().optional(),
+  stock: z.number().int().min(0).nullable().optional(), options: z.array(z.any()).max(20).optional(),
+});
+router.get('/products', ah(async (req, res) => {
+  res.json({ products: await db.many('SELECT * FROM products WHERE merchant_id=$1 ORDER BY name_fr', [req.merchant.id]) });
+}));
+router.post('/products', requirePermission('merchant.own.menu'), validate({ body: productBody }), ah(async (req, res) => {
+  const b = req.body;
+  const p = await db.one(
+    `INSERT INTO products (merchant_id, category_id, name_fr, name_en, description_fr, description_en, price, image_url, is_available, stock, options)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,true),$10,$11) RETURNING *`,
+    [req.merchant.id, b.categoryId || null, b.nameFr, b.nameEn, b.descriptionFr || null, b.descriptionEn || null, b.price, b.imageUrl || null,
+      b.isAvailable, b.stock ?? null, JSON.stringify(b.options || [])]);
+  res.status(201).json({ product: p });
+}));
+router.patch('/products/:id', requirePermission('merchant.own.menu'), validate({ params: idParam, body: productBody.partial() }), ah(async (req, res) => {
+  const b = req.body;
+  const p = await db.one(
+    `UPDATE products SET category_id=coalesce($3,category_id), name_fr=coalesce($4,name_fr), name_en=coalesce($5,name_en),
+        description_fr=coalesce($6,description_fr), description_en=coalesce($7,description_en), price=coalesce($8,price),
+        image_url=coalesce($9,image_url), is_available=coalesce($10,is_available), stock=CASE WHEN $11::boolean THEN $12 ELSE stock END
+      WHERE id=$1 AND merchant_id=$2 RETURNING *`,
+    [req.params.id, req.merchant.id, b.categoryId, b.nameFr, b.nameEn, b.descriptionFr, b.descriptionEn, b.price, b.imageUrl, b.isAvailable,
+      b.stock !== undefined, b.stock ?? null]);
+  if (!p) throw notFound('product');
+  res.json({ product: p });
+}));
+router.delete('/products/:id', requirePermission('merchant.own.menu'), validate({ params: idParam }), ah(async (req, res) => {
+  // Soft-hide: products referenced by past orders must remain
+  await db.query('UPDATE products SET is_available=false WHERE id=$1 AND merchant_id=$2', [req.params.id, req.merchant.id]);
+  res.json({ ok: true });
+}));
+
+// ---- Orders ----
+router.get('/orders', validate({ query: pagination.extend({ status: z.string().optional() }) }), ah(async (req, res) => {
+  const statuses = req.query.status ? req.query.status.split(',') : null;
+  const list = await db.many(
+    `SELECT o.*, u.full_name AS customer_name, u.phone AS customer_phone,
+            (SELECT json_agg(json_build_object('name', i.name, 'quantity', i.quantity, 'unit_price', i.unit_price)) FROM order_items i WHERE i.order_id=o.id) AS items,
+            t.status AS delivery_status, du.full_name AS rider_name, du.phone AS rider_phone
+       FROM orders o JOIN users u ON u.id=o.customer_id LEFT JOIN trips t ON t.id=o.trip_id LEFT JOIN users du ON du.id=t.driver_id
+      WHERE o.merchant_id=$1 AND ($2::order_status[] IS NULL OR o.status = ANY($2::order_status[]))
+        AND (o.payment_method='cash' OR o.payment_status='succeeded' OR o.status <> 'pending')
+      ORDER BY o.created_at DESC LIMIT $3 OFFSET $4`,
+    [req.merchant.id, statuses, req.query.limit, req.query.offset]);
+  res.json({ orders: list });
+}));
+router.post('/orders/:id/status', requirePermission('merchant.own.orders'), validate({
+  params: idParam, body: z.object({ status: z.enum(['accepted', 'rejected', 'preparing', 'ready', 'cancelled']), reason: z.string().max(200).optional() }),
+}), ah(async (req, res) => {
+  const order = await orders.merchantTransition(req.params.id, req.merchant.id, req.body.status, req.user, { reason: req.body.reason });
+  res.json({ order });
+}));
+
+// ---- Analytics, wallet, staff ----
+router.get('/analytics', requirePermission('merchant.own.analytics'), validate({ query: z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }) }), ah(async (req, res) => {
+  const p = [req.merchant.id, req.query.days];
+  const summary = await db.one(
+    `SELECT count(*)::int AS orders, count(*) FILTER (WHERE status='delivered')::int AS delivered,
+            count(*) FILTER (WHERE status IN ('rejected','cancelled'))::int AS lost,
+            coalesce(sum(subtotal) FILTER (WHERE status='delivered'),0)::bigint AS sales,
+            coalesce(avg(extract(epoch FROM ready_at-accepted_at)/60) FILTER (WHERE ready_at IS NOT NULL),0)::float AS avg_prep_min
+       FROM orders WHERE merchant_id=$1 AND created_at > now() - ($2 || ' days')::interval`, p);
+  const daily = await db.many(
+    `SELECT created_at::date AS day, count(*)::int AS orders, coalesce(sum(subtotal) FILTER (WHERE status='delivered'),0)::bigint AS sales
+       FROM orders WHERE merchant_id=$1 AND created_at > now() - ($2 || ' days')::interval GROUP BY 1 ORDER BY 1`, p);
+  const top = await db.many(
+    `SELECT i.name, sum(i.quantity)::int AS qty, sum(i.line_total)::bigint AS revenue FROM order_items i JOIN orders o ON o.id=i.order_id
+      WHERE o.merchant_id=$1 AND o.status='delivered' AND o.created_at > now() - ($2 || ' days')::interval GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, p);
+  const hours = await db.many(
+    `SELECT extract(hour FROM created_at AT TIME ZONE 'Africa/Conakry')::int AS hour, count(*)::int AS orders
+       FROM orders WHERE merchant_id=$1 AND created_at > now() - ($2 || ' days')::interval GROUP BY 1 ORDER BY 1`, p);
+  res.json({ summary: { ...summary, rating: req.merchant.rating_avg, ratingCount: req.merchant.rating_count }, daily, topProducts: top, ordersByHour: hours });
+}));
+
+router.get('/wallet', requirePermission('merchant.own.analytics'), ah(async (req, res) => {
+  const w = await db.one('SELECT * FROM wallets WHERE owner_merchant=$1', [req.merchant.id]);
+  const entries = w ? await db.many('SELECT * FROM ledger_entries WHERE wallet_id=$1 ORDER BY created_at DESC LIMIT 100', [w.id]) : [];
+  const payouts = w ? await db.many('SELECT * FROM payouts WHERE wallet_id=$1 ORDER BY created_at DESC LIMIT 20', [w.id]) : [];
+  res.json({ balance: w?.balance || 0, entries, payouts });
+}));
+router.post('/payouts', requirePermission('merchant.own.manage'), validate({ body: z.object({ amount: z.number().int().min(10000) }) }), ah(async (req, res) => {
+  if (!req.merchant.payout_phone) throw new AppError(400, 'NO_PAYOUT_PHONE', 'Configurez un numéro de retrait');
+  const payout = await require('../services/payouts').requestPayout({
+    merchantId: req.merchant.id, amount: req.body.amount, method: req.merchant.payout_method === 'mtn_momo' ? 'mtn_momo' : 'orange_money', msisdn: req.merchant.payout_phone });
+  res.status(201).json({ payout });
+}));
+
+router.get('/staff', requirePermission('merchant.own.manage'), ah(async (req, res) => {
+  res.json({ staff: await db.many(`SELECT u.id, u.full_name, u.phone, s.can_manage_menu FROM merchant_staff s JOIN users u ON u.id=s.user_id WHERE s.merchant_id=$1`, [req.merchant.id]) });
+}));
+router.post('/staff', requirePermission('merchant.own.manage'), validate({
+  body: z.object({ phone: z.string().min(8).max(20), fullName: z.string().min(2).max(80), canManageMenu: z.boolean().default(false) }),
+}), ah(async (req, res) => {
+  const phone = normalizeGuineaPhone(req.body.phone);
+  if (!phone) throw new AppError(400, 'INVALID_PHONE', 'Numéro invalide');
+  const user = await db.one(
+    `INSERT INTO users (phone, full_name, role) VALUES ($1,$2,'merchant_staff')
+     ON CONFLICT (phone) DO UPDATE SET role = CASE WHEN users.role='customer' THEN 'merchant_staff'::user_role ELSE users.role END RETURNING *`,
+    [phone, req.body.fullName]);
+  await db.query('INSERT INTO merchant_staff (merchant_id, user_id, can_manage_menu) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [req.merchant.id, user.id, req.body.canManageMenu]);
+  res.status(201).json({ staff: { id: user.id, fullName: user.full_name, phone } });
+}));
+
+module.exports = router;

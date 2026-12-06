@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: conakrygo
+          POSTGRES_USER: conakrygo
+          POSTGRES_PASSWORD: conakrygo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U conakrygo" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgres://conakrygo:conakrygo@localhost:5432/conakrygo
+      JWT_SECRET: ci-secret-not-for-production
+      SMS_WEBHOOK_SECRET: test-secret
+      INTEGRATION: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npx eslint src tests scripts
+      - run: node scripts/migrate.js
+      - run: node scripts/seed.js
+      - run: npm test
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax-check web apps
+        run: for f in $(find web -name '*.js'); do node --check "$f"; done
+
+  flutter:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        project: [mobile/packages/conakrygo_core, mobile/customer_app, mobile/driver_app]
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
