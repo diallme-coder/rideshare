@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#165c48">
+  <meta name="description" content="Trouvez et proposez des trajets en covoiturage en Guinée.">
+  <title>Ensemble — Covoiturage en Guinée</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <a class="brand" href="/" aria-label="Ensemble, accueil"><span class="brand-mark">✳</span> ensemble<span class="brand-dot">.</span></a>
+    <nav aria-label="Navigation principale">
+      <a href="#trajets">Trouver un trajet</a>
+      <a class="nav-button" href="#proposer">Proposer un trajet <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="flag"><i></i><i></i><i></i></span> LE COVOITURAGE QUI NOUS RAPPROCHE</div>
+        <h1>La route est plus belle <em>ensemble.</em></h1>
+        <p>Un trajet à partager ? Une place à trouver ? Voyageons ensemble, partout en Guinée.</p>
+        <a class="primary-button" href="#trajets">Trouver mon trajet <span aria-hidden="true">↗</span></a>
+        <div class="hero-note"><span class="note-icon">✳</span> D'une ville à l'autre, on avance ensemble.</div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="sun"></div>
+        <div class="art-label"><span>✦</span> EN ROUTE VERS<br><strong>de belles rencontres.</strong></div>
+        <div class="hills hill-back"></div><div class="hills hill-front"></div>
+        <div class="road"></div><div class="road-line"></div>
+        <div class="car"><div class="car-top"></div><div class="car-body"></div><div class="wheel wheel-left"></div><div class="wheel wheel-right"></div></div>
+        <div class="art-location"><span>●</span> CONAKRY <span>→</span> PARTOUT EN GUINÉE</div>
+      </div>
+    </section>
+
+    <section class="trust-strip" aria-label="Notre vision">
+      <div><span>✳</span> Des trajets partagés</div><div><span>♡</span> Une communauté solidaire</div><div><span>↗</span> La Guinée à portée de route</div>
+    </section>
+
+    <section class="section rides-section" id="trajets">
+      <div class="section-heading">
+        <div><div class="kicker">ON PREND LA ROUTE ?</div><h2>Votre prochain trajet<br><em>commence ici.</em></h2></div>
+        <p>Découvrez les trajets proposés par notre communauté et contactez directement votre conducteur.</p>
+      </div>
+      <form class="search-bar" id="search-form">
+        <label><span>Départ</span><input id="search-origin" placeholder="Ex. Conakry" autocomplete="off"></label>
+        <label><span>Destination</span><input id="search-destination" placeholder="Ex. Kindia" autocomplete="off"></label>
+        <button type="submit">Rechercher <span aria-hidden="true">⌕</span></button>
+      </form>
+      <div class="results-heading"><h3>Trajets disponibles <span id="ride-count"></span></h3><span>Les prochains départs</span></div>
+      <div id="ride-list" class="ride-list" aria-live="polite"><p class="empty">Chargement des trajets…</p></div>
+    </section>
+
+    <section class="how-section">
+      <div class="section how-inner">
+        <div><div class="kicker">SIMPLE COMME BONJOUR</div><h2>Ensemble, c'est<br><em>tout simple.</em></h2><p>Un peu de partage, beaucoup de chemin parcouru.</p></div>
+        <div class="steps">
+          <div><span class="step-number">01</span><h3>Trouvez votre trajet</h3><p>Recherchez un départ et une destination qui vous conviennent.</p></div>
+          <div><span class="step-number">02</span><h3>Contactez le conducteur</h3><p>Échangez directement pour confirmer les détails du voyage.</p></div>
+          <div><span class="step-number">03</span><h3>Voyagez ensemble</h3><p>Partagez la route et profitez du voyage.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section publish-section" id="proposer">
+      <div class="publish-copy"><div class="kicker">VOUS PRENEZ LE VOLANT ?</div><h2>Une place libre peut<br>faire <em>du chemin.</em></h2><p>Proposez votre trajet à la communauté. Les voyageurs intéressés pourront vous appeler directement.</p><div class="safety-note">✳ &nbsp; Convenez des détails avant de partir et prenez les précautions habituelles lors de vos rencontres.</div></div>
+      <form id="ride-form" class="publish-form">
+        <h3>Proposer un trajet <span>↗</span></h3>
+        <p>Partagez les détails de votre prochain voyage.</p>
+        <div class="form-grid">
+          <label>Ville de départ<input name="origin" maxlength="80" placeholder="Ex. Conakry" required></label>
+          <label>Destination<input name="destination" maxlength="80" placeholder="Ex. Kindia" required></label>
+          <label>Date et heure de départ<input name="departure" type="datetime-local" required></label>
+          <label>Places disponibles<input name="seats" type="number" min="1" max="8" value="1" required></label>
+          <label>Prix par place (GNF)<input name="price" type="number" min="0" max="10000000" step="1" placeholder="Ex. 50000" required></label>
+          <label>Votre prénom<input name="name" maxlength="80" placeholder="Ex. Mariama" required></label>
+          <label class="full">Numéro de téléphone<input name="phone" type="tel" maxlength="20" pattern="\+?[0-9 ]{8,20}" placeholder="Ex. +224 600 00 00 00" required><small>Ce numéro sera visible publiquement pour permettre aux voyageurs de vous contacter.</small></label>
+        </div>
+        <button class="primary-button full-button" type="submit">Publier mon trajet <span aria-hidden="true">↗</span></button>
+        <p id="form-message" role="status"></p>
+      </form>
+    </section>
+  </main>
+  <footer><a class="brand" href="/"> <span class="brand-mark">✳</span> ensemble<span class="brand-dot">.</span></a><p>La route nous rassemble. Fait pour la Guinée. <span>♥</span></p><a href="#trajets">Retour en haut ↑</a></footer>
+</body>
+</html>
