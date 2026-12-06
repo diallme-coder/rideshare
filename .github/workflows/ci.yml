@@ -79,3 +79,18 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+  # Render does not pick up pushes from this SHA-256 repository by itself, so CI calls the service's deploy hook
+  # after the checks pass. Set the repository secret RENDER_DEPLOY_HOOK to the URL from
+  # Render → conakrygo-api → Settings → Deploy Hook. Without the secret this job does nothing.
+  deploy:
+    needs: [api, web]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "RENDER_DEPLOY_HOOK not set; skipping"; exit 0; fi
+          curl -fsS -X POST "$HOOK" > /dev/null && echo "Render deploy triggered"
