@@ -269,3 +269,32 @@ English: TAXI Kipe TO Airport TOMORROW 7:15 · YES · NO · STATUS · CANCEL · 
 | `PUT` | `/super/settings/:key` | `settings.manage` |  |
 | `GET` | `/super/audit` | `audit.read` |  |
 | `GET` | `/super/system` | `settings.manage` |  |
+
+### Account approvals and messages
+
+Every new account goes through the approval steps of its type (`approval_steps`). Default steps:
+
+| Account | Steps (who decides) | Total processing time |
+|---|---|---|
+| Customer | none: approved as soon as the phone number is verified | immediate |
+| Driver | Documents (`drivers.verify`, 48 h) → Legal check (`applications.legal_review`, 72 h) → Final approval (`applications.approve`, 24 h) | 6 business days |
+| Merchant | Legal documents: RCCM, tax ID, contract (`applications.legal_review`, 72 h) → Store check (`merchants.approve`, 48 h) → Final approval (`applications.approve`, 24 h) | 6 business days |
+| Staff | Contract & confidentiality (`applications.legal_review`, 48 h) → Management approval (`roles.manage`, 24 h) | 3 business days |
+
+Messages (SMS + push + in-app, in the person's language) come from templates the legal team (role `legal`) writes:
+`received` (with `{{processing_time}}` and `{{reference}}`), `info_requested`, `approved` (congratulations), `rejected`, `deactivated` (with `{{reason}}`), `reactivated`.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| `GET` | `/admin/approvals?status=open&accountType=&mine=1&q=` | `applications.read` | Queue; `mine=1` = steps I can decide; overdue steps first |
+| `GET` | `/admin/approvals/:id` | `applications.read` | Steps, decisions, driver documents, `canDecide` |
+| `POST` | `/admin/approvals/:id/decide` | permission of the current step | `decision` = `approved` / `info_requested` / `rejected`; `note` required unless approving |
+| `POST` | `/admin/approvals/:id/resume` | `applications.read` | Missing information received on the applicant's behalf |
+| `GET` | `/admin/approval-steps` | `applications.read` | |
+| `PUT` | `/superadmin/approval-steps/:accountType` | `roles.manage` | Replace the steps; refused while applications wait on a removed step |
+| `GET` | `/admin/templates` | `templates.manage` or `applications.read` | With SMS length/parts and allowed placeholders |
+| `PUT` | `/admin/templates/:id` | `templates.manage` | Unknown placeholders refused; previous wording kept as a version |
+| `GET` | `/admin/templates/:id/versions` | `templates.manage` or `applications.read` | |
+| `POST` | `/admin/templates/preview` | `templates.manage` or `applications.read` | Renders with sample values |
+
+Deactivating an account (user status, driver suspend, merchant status, staff status) requires a reason, which is sent in the `deactivated` message.

@@ -9,6 +9,7 @@ const { ah, AppError, notFound } = require('../lib/errors');
 const { validate, audit } = require('../middleware/common');
 const { authenticate, requirePermission, invalidatePrincipal } = require('../middleware/auth');
 const { PERMISSIONS, ROLE_PERMISSIONS, STAFF_ROLES } = require('../rbac/permissions');
+const approvals = require('../services/approvals');
 const { normalizeGuineaPhone } = require('../lib/phone');
 const { z, idParam, service } = require('./schemas');
 
@@ -74,16 +75,23 @@ router.post('/staff', requirePermission('roles.manage'), validate({
 }), ah(async (req, res) => {
   const phone = normalizeGuineaPhone(req.body.phone) || req.body.phone;
   const hash = await bcrypt.hash(req.body.password, 12);
+  // New staff start 'pending' and go through the staff approval steps (contract, management approval)
   const u = await db.one(
-    `INSERT INTO users (phone, email, full_name, role, password_hash, status) VALUES ($1,$2,$3,$4,$5,'active')
+    `INSERT INTO users (phone, email, full_name, role, password_hash, status) VALUES ($1,$2,$3,$4,$5,'pending')
      RETURNING id, full_name, phone, email, role, status`, [phone, req.body.email, req.body.fullName, req.body.role, hash]);
   await audit(req, 'staff.create', 'user', u.id, null, { role: u.role });
-  res.status(201).json({ staff: u });
+  const application = await approvals.submit({ accountType: 'staff', userId: u.id, createdBy: req.user.id });
+  const fresh = await db.one('SELECT id, full_name, phone, email, role, status FROM users WHERE id=$1', [u.id]);
+  res.status(201).json({ staff: fresh, application: { id: application.id, reference: application.reference, status: application.status } });
 }));
 
 router.patch('/staff/:id', requirePermission('roles.manage'), validate({
-  params: idParam, body: z.object({ role: z.enum(STAFF_ROLES).optional(), status: z.enum(['active', 'suspended']).optional(), password: z.string().min(12).max(200).optional() }),
+  params: idParam,
+  body: z.object({ role: z.enum(STAFF_ROLES).optional(), status: z.enum(['active', 'suspended']).optional(), password: z.string().min(12).max(200).optional(), reason: z.string().trim().max(300).optional() }),
 }), ah(async (req, res) => {
+  const before = await db.one('SELECT status FROM users WHERE id=$1', [req.params.id]);
+  if (req.body.status === 'suspended' && (req.body.reason || '').length < 3) throw new AppError(400, 'REASON_REQUIRED', 'A reason is required (it is sent to the person)');
+  if (req.body.status === 'active' && before?.status === 'pending') throw new AppError(409, 'USE_APPROVALS', 'This account is waiting for approval; decide it in Approvals');
   if (req.params.id === req.user.id && (req.body.role && req.body.role !== 'super_admin' || req.body.status === 'suspended')) {
     throw new AppError(400, 'SELF_LOCKOUT', 'You cannot demote or suspend yourself');
   }
@@ -94,8 +102,46 @@ router.patch('/staff/:id', requirePermission('roles.manage'), validate({
     [req.params.id, req.body.role, req.body.status, hash, STAFF_ROLES]);
   if (!u) throw notFound('staff');
   invalidatePrincipal(u.id);
-  await audit(req, 'staff.update', 'user', u.id, null, { role: req.body.role, status: req.body.status, passwordReset: Boolean(hash) });
+  if (req.body.status === 'suspended') await db.query('UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [u.id]);
+  await audit(req, 'staff.update', 'user', u.id, null, { role: req.body.role, status: req.body.status, passwordReset: Boolean(hash), reason: req.body.reason });
+  if (req.body.status) await approvals.accountStatusChanged({ userId: u.id, accountType: 'staff', from: before.status, to: u.status, reason: req.body.reason });
   res.json({ staff: u });
+}));
+
+// ---------- Approval steps (per account type) ----------
+const STEP_PERMISSIONS = Object.keys(PERMISSIONS).filter((p) => !p.startsWith('merchant.own.'));
+router.put('/approval-steps/:accountType', requirePermission('roles.manage'), validate({
+  params: z.object({ accountType: z.enum(['customer', 'driver', 'merchant', 'staff']) }),
+  body: z.object({
+    steps: z.array(z.object({
+      stepKey: z.string().regex(/^[a-z][a-z0-9_]{1,39}$/), nameFr: z.string().trim().min(2).max(80), nameEn: z.string().trim().min(2).max(80),
+      permission: z.enum(STEP_PERMISSIONS), slaHours: z.number().int().min(1).max(720), isActive: z.boolean(),
+    })).max(10),
+  }).refine((b) => new Set(b.steps.map((s) => s.stepKey)).size === b.steps.length, 'Step keys must be unique'),
+}), ah(async (req, res) => {
+  const type = req.params.accountType;
+  const keep = new Set(req.body.steps.filter((s) => s.isActive).map((s) => s.stepKey));
+  // A step that open applications are waiting on cannot disappear under them
+  const blocked = await db.many(
+    `SELECT current_step, count(*)::int AS n FROM applications WHERE account_type=$1 AND status IN ('in_review','info_requested') GROUP BY current_step`, [type]);
+  const stuck = blocked.filter((b) => b.current_step && !keep.has(b.current_step));
+  if (stuck.length) {
+    throw new AppError(409, 'STEP_IN_USE', `Applications are waiting on: ${stuck.map((b) => `${b.current_step} (${b.n})`).join(', ')}`, { stuck });
+  }
+  const steps = await db.tx(async (client) => {
+    await client.query(`UPDATE approval_steps SET is_active=false, position=position+1000, updated_at=now() WHERE account_type=$1`, [type]);
+    for (const [i, s] of req.body.steps.entries()) {
+      await client.query(
+        `INSERT INTO approval_steps (account_type, position, step_key, name_fr, name_en, permission, sla_hours, is_active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (account_type, step_key) DO UPDATE SET position=EXCLUDED.position, name_fr=EXCLUDED.name_fr, name_en=EXCLUDED.name_en,
+           permission=EXCLUDED.permission, sla_hours=EXCLUDED.sla_hours, is_active=EXCLUDED.is_active, updated_at=now()`,
+        [type, i + 1, s.stepKey, s.nameFr, s.nameEn, s.permission, s.slaHours, s.isActive]);
+    }
+    return (await client.query('SELECT * FROM approval_steps WHERE account_type=$1 ORDER BY position, id', [type])).rows;
+  });
+  await audit(req, 'approval_steps.update', 'approval_steps', type, null, { steps: req.body.steps });
+  res.json({ steps });
 }));
 
 // ---------- Pricing ----------

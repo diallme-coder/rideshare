@@ -18,6 +18,10 @@ const { z, idParam, uuid, pagination } = require('./schemas');
 const router = express.Router();
 router.use(authenticate, (req, _res, next) => (STAFF_ROLES.includes(req.user.role) ? next() : next(new AppError(403, 'STAFF_ONLY', 'Forbidden'))));
 
+router.use(require('./approvals'));
+const approvals = require('../services/approvals');
+const { sendAccountMessage } = require('../services/accountMessages');
+
 const range = z.object({
   from: z.coerce.date().default(() => new Date(Date.now() - 30 * 86400000)),
   to: z.coerce.date().default(() => new Date()),
@@ -81,10 +85,12 @@ router.patch('/users/:id/status', requirePermission('users.manage'), validate({
   const before = await db.one('SELECT id, status, role FROM users WHERE id=$1', [req.params.id]);
   if (!before) throw notFound('user');
   if (before.role === 'super_admin' && req.user.role !== 'super_admin') throw new AppError(403, 'FORBIDDEN', 'Forbidden');
+  if (req.body.status !== 'active' && req.body.reason.trim().length < 3) throw new AppError(400, 'REASON_REQUIRED', 'A reason is required (it is sent to the person)');
   const u = await db.one('UPDATE users SET status=$2 WHERE id=$1 RETURNING id, status', [req.params.id, req.body.status]);
   if (req.body.status !== 'active') await db.query('UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [req.params.id]);
   invalidatePrincipal(req.params.id);
   await audit(req, 'user.status', 'user', req.params.id, before, { ...u, reason: req.body.reason });
+  await approvals.accountStatusChanged({ userId: u.id, accountType: approvals.accountTypeOf(before.role), from: before.status, to: u.status, reason: req.body.reason });
   res.json({ user: u });
 }));
 
@@ -114,7 +120,7 @@ router.get('/drivers/:id', requirePermission('drivers.read'), validate({ params:
 }));
 
 // Short-lived signed URL to view a private document (never exposed publicly)
-router.get('/drivers/:id/documents/:docId/url', requirePermission('drivers.verify'), validate({ params: z.object({ id: uuid, docId: uuid }) }), ah(async (req, res) => {
+router.get('/drivers/:id/documents/:docId/url', requireAnyPermission('drivers.verify', 'applications.legal_review'), validate({ params: z.object({ id: uuid, docId: uuid }) }), ah(async (req, res) => {
   const doc = await db.one('SELECT file_url FROM driver_documents WHERE id=$2 AND driver_id=$1', [req.params.id, req.params.docId]);
   if (!doc) throw notFound('document');
   const url = await require('../services/notifications').signedUrl(doc.file_url);
@@ -138,7 +144,9 @@ router.post('/drivers/:id/documents/:docId/review', requirePermission('drivers.v
   res.json({ document: doc });
 }));
 
-router.post('/drivers/:id/approve', requirePermission('drivers.verify'), validate({ params: idParam }), ah(async (req, res) => {
+router.post('/drivers/:id/approve', requirePermission('drivers.verify', 'applications.approve'), validate({ params: idParam }), ah(async (req, res) => {
+  const open = await db.one(`SELECT id, reference FROM applications WHERE account_type='driver' AND user_id=$1 AND status IN ('in_review','info_requested')`, [req.params.id]);
+  if (open) throw new AppError(409, 'USE_APPROVALS', `This driver has an approval file (${open.reference}); decide it step by step in Approvals`, { applicationId: open.id });
   const missing = await db.one(
     `SELECT array_agg(t) AS missing FROM unnest(ARRAY['driver_license','national_id','profile_photo','vehicle_registration','insurance']::document_type[]) t
       WHERE NOT EXISTS (SELECT 1 FROM driver_documents d WHERE d.driver_id=$1 AND d.doc_type=t AND d.status='approved')`, [req.params.id]);
@@ -147,14 +155,16 @@ router.post('/drivers/:id/approve', requirePermission('drivers.verify'), validat
   await db.query(`UPDATE vehicles SET verified=true WHERE driver_id=$1`, [req.params.id]);
   await db.query(`UPDATE users SET status='active' WHERE id=$1`, [req.params.id]);
   invalidatePrincipal(req.params.id);
-  await notify(req.params.id, 'driver.approved', {}, { data: { screen: 'home' } });
+  await sendAccountMessage(req.params.id, 'driver', 'approved');
   await audit(req, 'driver.approve', 'driver', req.params.id, null, { status: 'approved' });
   res.json({ driver: d });
 }));
 
 router.post('/drivers/:id/suspend', requirePermission('drivers.suspend'), validate({ params: idParam, body: z.object({ reason: z.string().min(3).max(300) }) }), ah(async (req, res) => {
+  const before = await db.one('SELECT status FROM drivers WHERE user_id=$1', [req.params.id]);
   const d = await db.one(`UPDATE drivers SET status='suspended', is_online=false, suspended_reason=$2 WHERE user_id=$1 RETURNING *`, [req.params.id, req.body.reason]);
   if (!d) throw notFound('driver');
+  await approvals.accountStatusChanged({ userId: d.user_id, accountType: 'driver', from: before.status, to: 'suspended', reason: req.body.reason });
   for (const s of d.services) await cache.geoRemove(s, d.user_id);
   realtime.emitToUser(d.user_id, 'account:suspended', { reason: req.body.reason });
   await audit(req, 'driver.suspend', 'driver', req.params.id, null, { reason: req.body.reason });
@@ -164,6 +174,7 @@ router.post('/drivers/:id/suspend', requirePermission('drivers.suspend'), valida
 router.post('/drivers/:id/reinstate', requirePermission('drivers.suspend'), validate({ params: idParam }), ah(async (req, res) => {
   const d = await db.one(`UPDATE drivers SET status='approved', suspended_reason=NULL WHERE user_id=$1 AND status='suspended' RETURNING *`, [req.params.id]);
   if (!d) throw notFound('driver');
+  await approvals.accountStatusChanged({ userId: d.user_id, accountType: 'driver', from: 'suspended', to: 'approved' });
   await audit(req, 'driver.reinstate', 'driver', req.params.id);
   res.json({ driver: d });
 }));
@@ -177,12 +188,24 @@ router.get('/merchants', requirePermission('merchants.read'), validate({ query: 
       ORDER BY (m.status='pending') DESC, m.created_at DESC LIMIT $2 OFFSET $3`, [req.query.status || null, req.query.limit, req.query.offset]) });
 }));
 router.patch('/merchants/:id', requirePermission('merchants.approve'), validate({
-  params: idParam, body: z.object({ status: z.enum(['active', 'suspended', 'banned']).optional(), commissionPct: z.number().min(0).max(50).optional() }),
+  params: idParam,
+  body: z.object({ status: z.enum(['active', 'suspended', 'banned']).optional(), commissionPct: z.number().min(0).max(50).optional(), reason: z.string().trim().max(300).optional() }),
 }), ah(async (req, res) => {
+  const before = await db.one('SELECT id, status, owner_id FROM merchants WHERE id=$1', [req.params.id]);
+  if (!before) throw notFound('merchant');
+  if (req.body.status && ['suspended', 'banned'].includes(req.body.status) && (req.body.reason || '').length < 3) {
+    throw new AppError(400, 'REASON_REQUIRED', 'A reason is required (it is sent to the merchant)');
+  }
+  if (req.body.status === 'active' && before.status === 'pending') {
+    const open = await db.one(`SELECT id, reference FROM applications WHERE account_type='merchant' AND merchant_id=$1 AND status IN ('in_review','info_requested')`, [before.id]);
+    if (open) throw new AppError(409, 'USE_APPROVALS', `This store has an approval file (${open.reference}); decide it step by step in Approvals`, { applicationId: open.id });
+  }
   const m = await db.one('UPDATE merchants SET status=coalesce($2,status), commission_pct=coalesce($3,commission_pct) WHERE id=$1 RETURNING *',
     [req.params.id, req.body.status, req.body.commissionPct]);
-  if (!m) throw notFound('merchant');
-  await audit(req, 'merchant.update', 'merchant', m.id, null, req.body);
+  await audit(req, 'merchant.update', 'merchant', m.id, { status: before.status }, req.body);
+  if (req.body.status) {
+    await approvals.accountStatusChanged({ userId: before.owner_id, accountType: 'merchant', merchantId: m.id, from: before.status, to: m.status, reason: req.body.reason });
+  }
   res.json({ merchant: m });
 }));
 

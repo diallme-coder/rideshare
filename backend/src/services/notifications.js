@@ -63,25 +63,31 @@ async function notify(userId, type, vars = {}, opts = {}) {
     const body = t(lang, `push.${type}.body`, vars);
     let channels = opts.channels || DEFAULT_CHANNELS[type] || ['in_app'];
     if (user.low_data_mode && opts.smsKey && !channels.includes('sms')) channels = [...channels, 'sms'];
-    const data = Object.fromEntries(Object.entries(opts.data || {}).map(([k, v]) => [k, String(v)]));
-
-    const row = await db.one(
-      `INSERT INTO notifications (user_id, type, title, body, data, channels, sent_at)
-       VALUES ($1,$2,$3,$4,$5,$6, now()) RETURNING id, created_at`,
-      [userId, type, title, body, JSON.stringify(data), channels],
-    );
-
-    if (channels.includes('in_app')) {
-      realtime.emitToUser(userId, 'notification', { id: row.id, type, title, body, data, createdAt: row.created_at });
-    }
-    if (channels.includes('push')) await sendPush(userId, { title, body, data: { ...data, type } });
-    if (channels.includes('sms')) {
-      const text = opts.smsKey ? t(lang, opts.smsKey, vars) : `${title}: ${body}`;
-      await sendSms(user.phone, text, { tripId: opts.data?.tripId || null, intent: type });
-    }
+    const smsText = opts.smsKey ? t(lang, opts.smsKey, vars) : `${title}: ${body}`;
+    await deliver(user, type, { title, body, smsText, channels, data: opts.data });
   } catch (err) {
     logger.error({ err: err.message, type, userId }, 'notify failed');
   }
+}
+
+/**
+ * Sends already-written text (e.g. a legal-team template) on the given channels and records it.
+ * `user` is a users row or an id.
+ */
+async function deliver(user, type, { title, body, smsText, channels = ['push', 'in_app'], data = {} }) {
+  if (typeof user === 'string') user = await db.one('SELECT id, phone FROM users WHERE id = $1', [user]);
+  if (!user) return;
+  const strData = Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)]));
+  const row = await db.one(
+    `INSERT INTO notifications (user_id, type, title, body, data, channels, sent_at)
+     VALUES ($1,$2,$3,$4,$5,$6, now()) RETURNING id, created_at`,
+    [user.id, type, title, body, JSON.stringify(strData), channels],
+  );
+  if (channels.includes('in_app')) {
+    realtime.emitToUser(user.id, 'notification', { id: row.id, type, title, body, data: strData, createdAt: row.created_at });
+  }
+  if (channels.includes('push')) await sendPush(user.id, { title, body, data: { ...strData, type } });
+  if (channels.includes('sms') && smsText) await sendSms(user.phone, smsText, { tripId: data?.tripId || null, intent: type });
 }
 
 async function sendPush(userId, { title, body, data }) {
@@ -127,4 +133,4 @@ async function signedUrl(path, minutes = 10) {
   return url;
 }
 
-module.exports = { notify, sendPush, broadcast, signedUrl, initFirebase: firebaseMessaging };
+module.exports = { notify, deliver, sendPush, broadcast, signedUrl, initFirebase: firebaseMessaging };

@@ -93,6 +93,8 @@ router.post('/otp/verify', otpLimiter, validate({
     await db.query('INSERT INTO drivers (user_id) VALUES ($1) ON CONFLICT DO NOTHING', [user.id]);
   }
   if (['suspended', 'banned', 'deleted'].includes(user.status)) throw new AppError(403, 'ACCOUNT_DISABLED', `Account ${user.status}`);
+  // New customers: approval workflow (automatic by default → welcome message). Drivers apply when they send documents.
+  if (isNew && user.role === 'customer') await require('../services/approvals').submit({ accountType: 'customer', userId: user.id }).catch(() => {});
   res.json({ user: publicUser(user), isNew, ...(await issueTokens(user, req)) });
 }));
 

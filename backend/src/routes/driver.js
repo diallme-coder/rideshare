@@ -10,6 +10,7 @@ const dispatch = require('../services/dispatch');
 const trips = require('../services/trips');
 const payments = require('../services/payments');
 const realtime = require('../services/realtime');
+const approvals = require('../services/approvals');
 const { normalizeGuineaPhone } = require('../lib/phone');
 const { z, idParam, service, pagination } = require('./schemas');
 
@@ -77,10 +78,22 @@ router.post('/documents', validate({
   }),
 }), ah(async (req, res) => {
   const b = req.body;
+  const drv = await db.one('SELECT status FROM drivers WHERE user_id=$1', [req.user.id]);
+  if (drv?.status === 'rejected') {
+    // A refused applicant may apply again 30 days after the decision
+    const last = await db.one(`SELECT decided_at FROM applications WHERE account_type='driver' AND user_id=$1 AND status='rejected' ORDER BY decided_at DESC LIMIT 1`, [req.user.id]);
+    if (last && Date.now() - new Date(last.decided_at).getTime() < 30 * 86400000) {
+      throw new AppError(409, 'REAPPLY_LATER', 'You can apply again 30 days after the decision', { from: new Date(new Date(last.decided_at).getTime() + 30 * 86400000) });
+    }
+  }
   const doc = await db.one(
     `INSERT INTO driver_documents (driver_id, vehicle_id, doc_type, file_url, expires_on) VALUES ($1,$2,$3,$4,$5) RETURNING id, doc_type, status`,
     [req.user.id, b.vehicleId || null, b.docType, b.fileUrl, b.expiresOn || null]);
-  await db.query(`UPDATE drivers SET status='under_review' WHERE user_id=$1 AND status='pending_documents'`, [req.user.id]);
+  const started = await db.query(`UPDATE drivers SET status='under_review' WHERE user_id=$1 AND status IN ('pending_documents','rejected')`, [req.user.id]);
+  // First document: the application is submitted ("received" message with the processing time).
+  // Later documents resume an application that was waiting for information.
+  if (started.rowCount) await approvals.submit({ accountType: 'driver', userId: req.user.id });
+  else await approvals.resumeForUser('driver', req.user.id);
   realtime.emitToStaff('driver:document', { driverId: req.user.id, docType: b.docType });
   res.status(201).json({ document: doc });
 }));

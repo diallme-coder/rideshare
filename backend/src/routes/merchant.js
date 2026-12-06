@@ -40,7 +40,8 @@ router.post('/register', requirePermission('merchant.own.manage'), validate({
     `INSERT INTO merchants (owner_id, name, slug, category, phone, address, landmark, lat, lng, description, zone_id, payout_phone)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$5) RETURNING *`,
     [req.user.id, b.name, slug, b.category, normalizeGuineaPhone(b.phone) || b.phone, b.address, b.landmark || null, b.lat, b.lng, b.description || null, zone?.id || null]);
-  res.status(201).json({ merchant: m });
+  const application = await require('../services/approvals').submit({ accountType: 'merchant', userId: req.user.id, merchantId: m.id });
+  res.status(201).json({ merchant: m, application: { id: application.id, reference: application.reference, status: application.status } });
 }));
 
 router.get('/me', (req, res) => res.json({ merchant: req.merchant }));

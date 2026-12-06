@@ -33,6 +33,133 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
   const pickup = { lat: 9.5375, lng: -13.6775, address: 'Dixinn, Conakry', landmark: 'Université Gamal' };
   const dropoff = { lat: 9.5880, lng: -13.6450, address: 'Bambeto, Ratoma' };
 
+  await t.test('approvals: driver goes through documents → legal → final, with legal-team messages', async () => {
+    const hash = await bcrypt.hash('approvals test password', 4);
+    await db.query(`INSERT INTO users (phone, email, full_name, role, password_hash) VALUES
+      ('+224620000911','admin@appr.gn','Ops Admin','admin',$1), ('+224620000912','legal@appr.gn','Legal Counsel','legal',$1)
+      ON CONFLICT (phone) DO NOTHING`, [hash]);
+    const adm = (await api('post', '/auth/login').send({ login: 'admin@appr.gn', password: 'approvals test password' })).body.accessToken;
+    const legal = (await api('post', '/auth/login').send({ login: 'legal@appr.gn', password: 'approvals test password' })).body.accessToken;
+    assert.ok(adm && legal);
+
+    // New driver: the first document submits the application ("received" with the processing time)
+    const d = await otpLogin('+224622777101', 'driver', 'Alpha Bah');
+    const docs = ['driver_license', 'national_id', 'profile_photo', 'vehicle_registration', 'insurance'];
+    for (const docType of docs) {
+      const r = await api('post', '/driver/documents', d.accessToken).send({ docType, fileUrl: `drivers/x/${docType}.jpg` });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+    }
+    const list = (await api('get', '/admin/approvals?accountType=driver&q=Alpha', adm)).body.applications;
+    assert.equal(list.length, 1);
+    const app = list[0];
+    assert.match(app.reference, /^CHA-[A-Z2-9]{6}$/);
+    assert.equal(app.current_step, 'documents');
+    const received = await db.one(`SELECT title, body FROM notifications WHERE user_id=$1 AND type='account.received'`, [d.user.id]);
+    assert.ok(received, 'received message sent');
+    assert.match(received.body, /6 jours ouvrables/);
+    assert.ok(received.body.includes(app.reference));
+
+    // Documents step needs every document approved first
+    let r = await api('post', `/admin/approvals/${app.id}/decide`, adm).send({ decision: 'approved' });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error.code, 'DOCUMENTS_MISSING');
+    // Ask for information: paused until the driver uploads again
+    r = await api('post', `/admin/approvals/${app.id}/decide`, adm).send({ decision: 'info_requested', note: 'photo du permis illisible' });
+    assert.equal(r.body.application.status, 'info_requested');
+    const info = await db.one(`SELECT body FROM notifications WHERE user_id=$1 AND type='account.info_requested'`, [d.user.id]);
+    assert.match(info.body, /photo du permis illisible/);
+    await api('post', '/driver/documents', d.accessToken).send({ docType: 'driver_license', fileUrl: 'drivers/x/driver_license2.jpg' });
+    assert.equal((await api('get', `/admin/approvals/${app.id}`, adm)).body.application.status, 'in_review');
+    await db.query(`UPDATE driver_documents SET status='approved' WHERE driver_id=$1`, [d.user.id]);
+    r = await api('post', `/admin/approvals/${app.id}/decide`, adm).send({ decision: 'approved' });
+    assert.equal(r.body.application.current_step, 'legal_check');
+
+    // The legal step belongs to the legal team: admin cannot decide it
+    let detail = (await api('get', `/admin/approvals/${app.id}`, adm)).body;
+    assert.equal(detail.canDecide, false);
+    r = await api('post', `/admin/approvals/${app.id}/decide`, adm).send({ decision: 'approved' });
+    assert.equal(r.status, 403);
+    r = await api('post', `/admin/approvals/${app.id}/decide`, legal).send({ decision: 'approved', note: 'Casier vierge' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.application.current_step, 'final');
+    // A reason is required to reject
+    assert.equal((await api('post', `/admin/approvals/${app.id}/decide`, adm).send({ decision: 'rejected' })).status, 400);
+    r = await api('post', `/admin/approvals/${app.id}/decide`, adm).send({ decision: 'approved' });
+    assert.equal(r.body.application.status, 'approved');
+    const drv = await db.one('SELECT status FROM drivers WHERE user_id=$1', [d.user.id]);
+    assert.equal(drv.status, 'approved');
+    const welcome = await db.one(`SELECT title, body FROM notifications WHERE user_id=$1 AND type='account.approved'`, [d.user.id]);
+    assert.match(welcome.body, /Félicitations Alpha/);
+    detail = (await api('get', `/admin/approvals/${app.id}`, adm)).body;
+    assert.deepEqual(detail.decisions.map((x) => x.decision), ['info_requested', 'resubmitted', 'approved', 'approved', 'approved']);
+
+    // Deactivation and reactivation send the legal team's messages with the reason
+    r = await api('post', `/admin/drivers/${d.user.id}/suspend`, adm).send({ reason: 'Plaintes répétées de clients' });
+    assert.equal(r.status, 200);
+    const off = await db.one(`SELECT body FROM notifications WHERE user_id=$1 AND type='account.deactivated'`, [d.user.id]);
+    assert.match(off.body, /Plaintes répétées de clients/);
+    assert.match(off.body, /15 jours/);
+    await api('post', `/admin/drivers/${d.user.id}/reinstate`, adm).send({});
+    assert.ok(await db.one(`SELECT 1 AS ok FROM notifications WHERE user_id=$1 AND type='account.reactivated'`, [d.user.id]));
+  });
+
+  await t.test('approvals: customers are approved at once; staff wait for legal + management', async () => {
+    const c = await otpLogin('+224622777201', 'customer', 'Kadiatou Sow');
+    const capp = await db.one(`SELECT status, reference FROM applications WHERE user_id=$1`, [c.user.id]);
+    assert.equal(capp.status, 'approved');
+    assert.match(capp.reference, /^CLI-/);
+    assert.ok(await db.one(`SELECT 1 AS ok FROM notifications WHERE user_id=$1 AND type='account.approved'`, [c.user.id]));
+
+    const hash = await bcrypt.hash('approvals test password', 4);
+    await db.query(`INSERT INTO users (phone, email, full_name, role, password_hash) VALUES ('+224620000913','boss@appr.gn','Boss','super_admin',$1)
+      ON CONFLICT (phone) DO NOTHING`, [hash]);
+    const sa = (await api('post', '/auth/login').send({ login: 'boss@appr.gn', password: 'approvals test password' })).body.accessToken;
+    const legal = (await api('post', '/auth/login').send({ login: 'legal@appr.gn', password: 'approvals test password' })).body.accessToken;
+    let r = await api('post', '/superadmin/staff', sa).send({ fullName: 'Ibrahima Kaba', phone: '620009914', email: 'ik@appr.gn', role: 'support_agent', password: 'a strong password here' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.staff.status, 'pending');
+    // Pending staff cannot sign in yet
+    assert.equal((await api('post', '/auth/login').send({ login: 'ik@appr.gn', password: 'a strong password here' })).status, 403);
+    const id = r.body.application.id;
+    assert.equal((await api('post', `/admin/approvals/${id}/decide`, legal).send({ decision: 'approved', note: 'Contrat signé' })).status, 200);
+    assert.equal((await api('post', `/admin/approvals/${id}/decide`, legal).send({ decision: 'approved' })).status, 403); // management step
+    assert.equal((await api('post', `/admin/approvals/${id}/decide`, sa).send({ decision: 'approved' })).body.application.status, 'approved');
+    assert.equal((await api('post', '/auth/login').send({ login: 'ik@appr.gn', password: 'a strong password here' })).status, 200);
+
+    // Super admins cannot remove a step that open applications wait on
+    const m = await otpLogin('+224622777301', 'merchant_owner', 'Owner Test');
+    r = await api('post', '/merchant/register', m.accessToken).send({ name: 'Boutique Test', category: 'grocery', phone: '622777301', address: 'Kipé', lat: 9.596, lng: -13.655 });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.match(r.body.application.reference, /^MAR-/);
+    r = await api('put', '/superadmin/approval-steps/merchant', sa).send({ steps: [
+      { stepKey: 'store_check', nameFr: 'Boutique', nameEn: 'Store', permission: 'merchants.approve', slaHours: 48, isActive: true },
+    ] });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error.code, 'STEP_IN_USE');
+  });
+
+  await t.test('templates: the legal team edits wording; placeholders are checked; versions are kept', async () => {
+    const legal = (await api('post', '/auth/login').send({ login: 'legal@appr.gn', password: 'approvals test password' })).body.accessToken;
+    const adm = (await api('post', '/auth/login').send({ login: 'admin@appr.gn', password: 'approvals test password' })).body.accessToken;
+    const all = (await api('get', '/admin/templates', legal)).body.templates;
+    assert.equal(all.length, 48);
+    const tpl = all.find((x) => x.account_type === 'driver' && x.event === 'approved' && x.language === 'fr');
+    const body = { smsBody: 'ConakryGo : Bravo {{first_name}} !', pushTitle: 'Bravo', pushBody: 'Bravo {{first_name}}, vous êtes chauffeur.', sendSms: true, isActive: true };
+    assert.equal((await api('put', `/admin/templates/${tpl.id}`, adm).send(body)).status, 403); // admins cannot edit wording
+    let r = await api('put', `/admin/templates/${tpl.id}`, legal).send({ ...body, smsBody: 'Motif : {{reason}}' });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error.code, 'UNKNOWN_PLACEHOLDER');
+    r = await api('put', `/admin/templates/${tpl.id}`, legal).send(body);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.template.version, tpl.version + 1);
+    const versions = (await api('get', `/admin/templates/${tpl.id}/versions`, legal)).body.versions;
+    assert.equal(versions[0].version, tpl.version);
+    assert.equal(versions[0].sms_body, tpl.sms_body);
+    const prev = (await api('post', '/admin/templates/preview', legal).send({ accountType: 'driver', event: 'approved', language: 'fr', smsBody: body.smsBody, pushTitle: 'x', pushBody: 'y' })).body;
+    assert.equal(prev.sms, 'ConakryGo : Bravo Mariama !');
+    assert.equal(prev.smsInfo.parts, 1);
+  });
+
   await t.test('locate: a map pin gets an address from the nearest landmark', async () => {
     const r = await api('get', '/locate?lat=9.5452&lng=-13.6662&lang=fr');
     assert.equal(r.status, 200, JSON.stringify(r.body));

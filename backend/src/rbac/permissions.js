@@ -37,6 +37,10 @@ const PERMISSIONS = {
   'settings.manage': 'Edit platform settings',
   'roles.manage': 'Edit role permissions & staff accounts',
   'audit.read': 'Read audit log',
+  'applications.read': 'View account applications (drivers, merchants, staff, customers)',
+  'applications.legal_review': 'Decide legal review steps of applications',
+  'applications.approve': 'Give final approval to new accounts',
+  'templates.manage': 'Write the messages sent on approval, rejection and deactivation',
 };
 
 const ALL = Object.keys(PERMISSIONS);
@@ -47,13 +51,16 @@ const ROLE_PERMISSIONS = {
   merchant_owner: ['merchant.own.manage', 'merchant.own.menu', 'merchant.own.orders', 'merchant.own.analytics'],
   merchant_staff: ['merchant.own.orders'],
   call_center_agent: ['users.read', 'trips.read', 'trips.book_on_behalf', 'calls.log', 'disputes.read', 'merchants.read'],
-  support_agent: ['users.read', 'drivers.read', 'merchants.read', 'trips.read', 'payments.read', 'disputes.read', 'disputes.handle', 'sos.handle', 'calls.log'],
+  support_agent: ['users.read', 'drivers.read', 'merchants.read', 'trips.read', 'payments.read', 'disputes.read', 'disputes.handle', 'sos.handle', 'calls.log', 'applications.read'],
   finance: ['payments.read', 'payments.refund', 'payouts.approve', 'analytics.read', 'analytics.finance', 'trips.read', 'merchants.read', 'drivers.read'],
-  admin: ALL.filter((p) => !['pricing.manage', 'zones.manage', 'settings.manage', 'roles.manage', 'audit.read'].includes(p) && !p.startsWith('merchant.own.')),
+  // Legal team: legal review steps and the wording of account messages
+  legal: ['applications.read', 'applications.legal_review', 'templates.manage', 'users.read', 'drivers.read', 'merchants.read', 'audit.read'],
+  // Admins approve accounts but legal steps stay with the legal team (and super admins)
+  admin: ALL.filter((p) => !['pricing.manage', 'zones.manage', 'settings.manage', 'roles.manage', 'audit.read', 'applications.legal_review', 'templates.manage'].includes(p) && !p.startsWith('merchant.own.')),
   super_admin: ALL.filter((p) => !p.startsWith('merchant.own.')),
 };
 
-const STAFF_ROLES = ['support_agent', 'call_center_agent', 'finance', 'admin', 'super_admin'];
+const STAFF_ROLES = ['support_agent', 'call_center_agent', 'finance', 'legal', 'admin', 'super_admin'];
 
 /** Effective permissions = role defaults ± per-user overrides */
 function effectivePermissions(role, overrides = [], rolePermissionsFromDb = null) {
