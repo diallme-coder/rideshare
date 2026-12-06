@@ -119,7 +119,9 @@ router.get('/orders', validate({ query: pagination.extend({ status: z.string().o
   const list = await db.many(
     `SELECT o.*, u.full_name AS customer_name, u.phone AS customer_phone,
             (SELECT json_agg(json_build_object('name', i.name, 'quantity', i.quantity, 'unit_price', i.unit_price)) FROM order_items i WHERE i.order_id=o.id) AS items,
-            t.status AS delivery_status, du.full_name AS rider_name, du.phone AS rider_phone
+            t.status AS delivery_status, du.full_name AS rider_name, du.phone AS rider_phone,
+            (SELECT count(*) FROM disputes d WHERE d.order_id=o.id OR (o.trip_id IS NOT NULL AND d.trip_id=o.trip_id))::int AS complaints,
+            (SELECT count(*) FROM disputes d WHERE (d.order_id=o.id OR (o.trip_id IS NOT NULL AND d.trip_id=o.trip_id)) AND d.status NOT IN ('resolved','rejected'))::int AS open_complaints
        FROM orders o JOIN users u ON u.id=o.customer_id LEFT JOIN trips t ON t.id=o.trip_id LEFT JOIN users du ON du.id=t.driver_id
       WHERE o.merchant_id=$1 AND ($2::order_status[] IS NULL OR o.status = ANY($2::order_status[]))
         AND (o.payment_method='cash' OR o.payment_status='succeeded' OR o.status <> 'pending')
@@ -127,6 +129,18 @@ router.get('/orders', validate({ query: pagination.extend({ status: z.string().o
     [req.merchant.id, statuses, req.query.limit, req.query.offset]);
   res.json({ orders: list });
 }));
+// One order with the complaints attached to it (the merchant can answer them)
+router.get('/orders/:id', validate({ params: idParam }), ah(async (req, res) => {
+  const order = await db.one(
+    `SELECT o.*, u.full_name AS customer_name, t.status AS delivery_status, du.full_name AS rider_name
+       FROM orders o JOIN users u ON u.id=o.customer_id LEFT JOIN trips t ON t.id=o.trip_id LEFT JOIN users du ON du.id=t.driver_id
+      WHERE o.id=$1 AND o.merchant_id=$2`, [req.params.id, req.merchant.id]);
+  if (!order) throw notFound('order');
+  const items = await db.many('SELECT * FROM order_items WHERE order_id=$1', [order.id]);
+  const complaints = await require('../services/complaints').forOrder(order.id, req.user, req.perms, req.lang);
+  res.json({ order, items, complaints });
+}));
+
 router.post('/orders/:id/status', requirePermission('merchant.own.orders'), validate({
   params: idParam, body: z.object({ status: z.enum(['accepted', 'rejected', 'preparing', 'ready', 'cancelled']), reason: z.string().max(200).optional() }),
 }), ah(async (req, res) => {

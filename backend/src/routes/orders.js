@@ -42,7 +42,8 @@ router.get('/:id', validate({ params: idParam }), ah(async (req, res) => {
        FROM orders o JOIN merchants m ON m.id=o.merchant_id WHERE o.id=$1 AND o.customer_id=$2`, [req.params.id, req.user.id]);
   if (!order) throw notFound('order');
   const items = await db.many('SELECT * FROM order_items WHERE order_id=$1', [order.id]);
-  res.json({ order, items });
+  const complaints = await require('../services/complaints').forOrder(order.id, req.user, req.perms, req.lang);
+  res.json({ order, items, complaints });
 }));
 
 router.post('/:id/cancel', validate({ params: idParam, body: z.object({ reason: z.string().max(200).optional() }) }), ah(async (req, res) => {

@@ -375,5 +375,45 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
     assert.equal(resolve.status, 200, JSON.stringify(resolve.body));
     const wallet = await api('get', '/me/wallet', customer.accessToken);
     assert.equal(wallet.body.balance, 2000);
+
+    // ---- Complaints are attached to the trip details, for the customer and the driver ----
+    const trip = await db.one(`SELECT t.id, du.phone AS driver_phone FROM trips t JOIN users du ON du.id=t.driver_id
+      WHERE t.customer_id=(SELECT id FROM users WHERE phone='+224622999001') AND t.status='completed' ORDER BY t.completed_at DESC LIMIT 1`);
+    const drvLogin = await api('post', '/auth/login').send({ login: trip.driver_phone, password: 'demo' });
+    if (drvLogin.status !== 200) return; // demo passwords not enabled in this run
+    const drv = drvLogin.body.accessToken;
+    const c1 = (await api('post', '/disputes', customer.accessToken).send({ tripId: trip.id, category: 'driver_behavior', description: 'Le chauffeur roulait trop vite sur la Corniche.' })).body.dispute;
+    let td = (await api('get', `/trips/${trip.id}`, drv)).body;
+    const seen = td.complaints.find((x) => x.id === c1.id);
+    assert.ok(seen, 'driver sees the complaint in the trip details');
+    assert.equal(seen.description, 'Le chauffeur roulait trop vite sur la Corniche.');
+    assert.equal(seen.side, 'involved');
+    assert.ok(seen.can_reply);
+    assert.ok(await db.one(`SELECT 1 AS ok FROM notifications WHERE user_id=(SELECT id FROM users WHERE phone=$1) AND type='dispute.involved'`, [trip.driver_phone]));
+    const list = (await api('get', '/driver/trips', drv)).body.trips.find((x) => x.id === trip.id);
+    assert.ok(list.open_complaints >= 1);
+    // The driver's side goes to support, not to the customer
+    assert.equal((await api('post', `/disputes/${c1.id}/messages`, drv).send({ body: 'Je respectais la limitation, il y avait des bouchons.' })).status, 201);
+    let cust = (await api('get', `/disputes/${c1.id}`, customer.accessToken)).body;
+    assert.equal(cust.messages.length, 0, 'customer does not see the driver\'s message');
+    const adminTrip = (await api('get', `/admin/trips/${trip.id}`, sa.accessToken)).body;
+    assert.equal(adminTrip.complaints.find((x) => x.id === c1.id).messages.length, 1, 'staff see it');
+    // Support answers each side separately
+    await api('post', `/admin/disputes/${c1.id}/messages`, sa.accessToken).send({ body: 'Merci, nous vérifions le GPS.', audience: 'involved' });
+    await api('post', `/admin/disputes/${c1.id}/messages`, sa.accessToken).send({ body: 'Nous avons contacté le chauffeur.', audience: 'opener' });
+    td = (await api('get', `/trips/${trip.id}`, drv)).body;
+    assert.deepEqual(td.complaints.find((x) => x.id === c1.id).messages.map((m) => m.body), ['Je respectais la limitation, il y avait des bouchons.', 'Merci, nous vérifions le GPS.']);
+    cust = (await api('get', `/disputes/${c1.id}`, customer.accessToken)).body;
+    assert.deepEqual(cust.messages.map((m) => m.body), ['Nous avons contacté le chauffeur.']);
+    // Safety reports: the driver only knows a report is under review
+    const c2 = (await api('post', '/disputes', customer.accessToken).send({ tripId: trip.id, category: 'safety', description: 'Le chauffeur m\'a menacée verbalement.' })).body.dispute;
+    td = (await api('get', `/trips/${trip.id}`, drv)).body;
+    const safe = td.complaints.find((x) => x.id === c2.id);
+    assert.equal(safe.protected, true);
+    assert.equal(safe.description, null);
+    assert.equal((await api('post', `/disputes/${c2.id}/messages`, drv).send({ body: 'test' })).status, 403);
+    // Someone unrelated cannot read it
+    const other = await otpLogin('+224622777401', 'customer', 'Unrelated');
+    assert.equal((await api('get', `/disputes/${c1.id}`, other.accessToken)).status, 404);
   });
 });

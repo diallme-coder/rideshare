@@ -81,7 +81,10 @@ router.patch('/:id/schedule', validate({ params: idParam, body: z.object({ sched
 }));
 
 router.get('/:id', validate({ params: idParam }), ah(async (req, res) => {
-  res.json({ trip: await trips.getTripForUser(req.params.id, req.user, req.perms) });
+  const trip = await trips.getTripForUser(req.params.id, req.user, req.perms);
+  // complaints about this trip (and the order it delivers), as this person may see them
+  const complaints = await require('../services/complaints').forTrip(trip.id, req.user, req.perms, req.lang);
+  res.json({ trip, complaints });
 }));
 
 router.post('/:id/cancel', validate({ params: idParam, body: z.object({ reason: z.string().max(200).optional() }) }), ah(async (req, res) => {

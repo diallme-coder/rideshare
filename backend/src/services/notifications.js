@@ -45,6 +45,7 @@ const DEFAULT_CHANNELS = {
   'driver.approved': ['push', 'in_app', 'sms'],
   'driver.document_rejected': ['push', 'in_app', 'sms'],
   'dispute.update': ['push', 'in_app'],
+  'dispute.involved': ['push', 'in_app'],
   'ride_invite': ['push', 'in_app'],
 };
 

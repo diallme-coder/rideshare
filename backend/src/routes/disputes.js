@@ -6,6 +6,8 @@ const { ah, AppError, notFound } = require('../lib/errors');
 const { validate } = require('../middleware/common');
 const { authenticate } = require('../middleware/auth');
 const realtime = require('../services/realtime');
+const complaints = require('../services/complaints');
+const { notify } = require('../services/notifications');
 const { z, idParam, uuid } = require('./schemas');
 
 const router = express.Router();
@@ -41,28 +43,53 @@ router.post('/', validate({
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now() + ($10 || ' hours')::interval) RETURNING *`,
     [b.tripId || null, b.orderId || null, req.user.id, againstUser, againstMerchant, b.category, priority, b.description, b.evidenceUrls || [], String(hours)]);
   realtime.emitToStaff('dispute:new', { id: d.id, code: d.code, priority, category: d.category });
+  // The driver / merchant concerned sees it in the trip or order details and can give their side.
+  // Safety reports are reviewed by support first: no notification to the person reported.
+  if (d.category !== 'safety') {
+    for (const uid of await complaints.involvedUsers(d)) {
+      notify(uid, 'dispute.involved', { code: d.code, category: complaints.CATEGORY.fr[d.category] || d.category },
+        { data: { disputeId: d.id, ...(d.trip_id ? { tripId: d.trip_id } : {}), ...(d.order_id ? { orderId: d.order_id } : {}) } });
+    }
+  }
   res.status(201).json({ dispute: d });
 }));
 
+// Complaints I opened and complaints about my trips / orders / store
 router.get('/', ah(async (req, res) => {
-  res.json({ disputes: await db.many('SELECT * FROM disputes WHERE opened_by=$1 ORDER BY created_at DESC LIMIT 50', [req.user.id]) });
+  const rows = await db.many(
+    `SELECT d.*, ou.role AS opened_by_role FROM disputes d JOIN users ou ON ou.id = d.opened_by
+      WHERE d.opened_by = $1 OR d.against_user = $1
+         OR d.trip_id IN (SELECT id FROM trips WHERE driver_id = $1)
+         OR d.order_id IN (SELECT o.id FROM orders o JOIN trips t ON t.id = o.trip_id WHERE t.driver_id = $1)
+         OR d.against_merchant IN (SELECT m.id FROM merchants m LEFT JOIN merchant_staff s ON s.merchant_id = m.id AND s.user_id = $1 WHERE m.owner_id = $1 OR s.user_id IS NOT NULL)
+      ORDER BY d.created_at DESC LIMIT 50`, [req.user.id]);
+  const out = [];
+  for (const d of rows) out.push(await complaints.present(d, d.opened_by === req.user.id ? 'opener' : 'involved', req.user.id, req.lang));
+  res.json({ disputes: out });
 }));
+
+async function loadVisible(req) {
+  const d = await db.one('SELECT d.*, ou.role AS opened_by_role FROM disputes d JOIN users ou ON ou.id = d.opened_by WHERE d.id=$1', [req.params.id]);
+  const rel = d && await complaints.relation(d, req.user, null);
+  if (!rel) throw notFound('dispute');
+  return { d, rel };
+}
 
 router.get('/:id', validate({ params: idParam }), ah(async (req, res) => {
-  const d = await db.one('SELECT * FROM disputes WHERE id=$1 AND opened_by=$2', [req.params.id, req.user.id]);
-  if (!d) throw notFound('dispute');
-  const messages = await db.many(
-    `SELECT m.id, m.body, m.attachments, m.created_at, u.full_name AS author, (u.role <> 'customer' AND u.role <> 'driver') AS is_staff
-       FROM dispute_messages m JOIN users u ON u.id=m.author_id WHERE m.dispute_id=$1 AND NOT m.is_internal ORDER BY m.created_at`, [d.id]);
-  res.json({ dispute: d, messages });
+  const { d, rel } = await loadVisible(req);
+  const view = await complaints.present(d, rel, req.user.id, req.lang);
+  res.json({ dispute: view, messages: view.messages });
 }));
 
+// The person who complained adds details; the driver / merchant concerned gives their side.
+// Each side's messages are read by support, not by the other side.
 router.post('/:id/messages', validate({ params: idParam, body: z.object({ body: z.string().min(1).max(2000), attachments: z.array(z.string().max(500)).max(4).optional() }) }), ah(async (req, res) => {
-  const d = await db.one('SELECT * FROM disputes WHERE id=$1 AND opened_by=$2', [req.params.id, req.user.id]);
-  if (!d) throw notFound('dispute');
+  const { d, rel } = await loadVisible(req);
   if (['resolved', 'rejected'].includes(d.status)) throw new AppError(409, 'CLOSED', 'Litige clôturé');
-  const m = await db.one('INSERT INTO dispute_messages (dispute_id, author_id, body, attachments) VALUES ($1,$2,$3,$4) RETURNING *',
-    [d.id, req.user.id, req.body.body, req.body.attachments || []]);
+  if (rel === 'involved' && d.category === 'safety') throw new AppError(403, 'UNDER_REVIEW', 'This report is being reviewed by support');
+  const m = await db.one('INSERT INTO dispute_messages (dispute_id, author_id, body, attachments, audience) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+    [d.id, req.user.id, req.body.body, req.body.attachments || [], rel === 'opener' ? 'opener' : 'involved']);
+  if (rel === 'involved') realtime.emitToStaff('dispute:reply', { id: d.id, code: d.code, side: 'involved' });
   if (d.status === 'awaiting_reply') await db.query(`UPDATE disputes SET status='investigating' WHERE id=$1`, [d.id]);
   if (d.assigned_to) realtime.emitToUser(d.assigned_to, 'dispute:message', { disputeId: d.id });
   res.status(201).json({ message: m });

@@ -235,7 +235,8 @@ router.get('/trips/:id', requirePermission('trips.read'), validate({ params: idP
     db.many('SELECT lat, lng, recorded_at FROM trip_locations WHERE trip_id=$1 ORDER BY recorded_at', [req.params.id]),
     db.many('SELECT * FROM payments WHERE trip_id=$1 ORDER BY created_at', [req.params.id]),
   ]);
-  res.json({ trip, events, offers, path, payments: paymentsList });
+  const complaintsList = await require('../services/complaints').forTrip(trip.id, req.user, req.perms, req.lang);
+  res.json({ trip, events, offers, path, payments: paymentsList, complaints: complaintsList });
 }));
 
 router.post('/trips/:id/cancel', requirePermission('trips.manage'), validate({ params: idParam, body: z.object({ reason: z.string().min(3).max(300) }) }), ah(async (req, res) => {
@@ -285,15 +286,26 @@ router.post('/disputes/:id/assign', requirePermission('disputes.handle'), valida
 }));
 
 router.post('/disputes/:id/messages', requirePermission('disputes.handle'), validate({
-  params: idParam, body: z.object({ body: z.string().min(1).max(2000), internal: z.boolean().default(false), awaitReply: z.boolean().default(false) }),
+  params: idParam,
+  body: z.object({
+    body: z.string().min(1).max(2000), internal: z.boolean().default(false), awaitReply: z.boolean().default(false),
+    // who reads it besides staff: both sides, only the customer who complained, or only the driver/merchant concerned
+    audience: z.enum(['all', 'opener', 'involved']).default('opener'),
+  }),
 }), ah(async (req, res) => {
   const d = await db.one('SELECT * FROM disputes WHERE id=$1', [req.params.id]);
   if (!d) throw notFound('dispute');
-  const m = await db.one('INSERT INTO dispute_messages (dispute_id, author_id, body, is_internal) VALUES ($1,$2,$3,$4) RETURNING *',
-    [d.id, req.user.id, req.body.body, req.body.internal]);
+  const m = await db.one('INSERT INTO dispute_messages (dispute_id, author_id, body, is_internal, audience) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+    [d.id, req.user.id, req.body.body, req.body.internal, req.body.audience]);
   if (!req.body.internal) {
     if (req.body.awaitReply) await db.query(`UPDATE disputes SET status='awaiting_reply' WHERE id=$1`, [d.id]);
-    await notify(d.opened_by, 'dispute.update', { code: d.code, message: req.body.body.slice(0, 120) }, { data: { disputeId: d.id } });
+    const vars = { code: d.code, message: req.body.body.slice(0, 120) };
+    if (['all', 'opener'].includes(req.body.audience)) await notify(d.opened_by, 'dispute.update', vars, { data: { disputeId: d.id } });
+    if (['all', 'involved'].includes(req.body.audience)) {
+      for (const uid of await require('../services/complaints').involvedUsers(d)) {
+        await notify(uid, 'dispute.update', vars, { data: { disputeId: d.id, ...(d.trip_id ? { tripId: d.trip_id } : {}) } });
+      }
+    }
   }
   res.status(201).json({ message: m });
 }));

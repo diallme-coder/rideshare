@@ -163,8 +163,10 @@ router.post('/trips/:id/:step', validate({
 
 router.get('/trips', validate({ query: pagination }), ah(async (req, res) => {
   res.json({ trips: await db.many(
-    `SELECT id, code, service, status, pickup_address, dropoff_address, final_fare, estimated_fare, payment_method, requested_at, completed_at
-       FROM trips WHERE driver_id=$1 ORDER BY requested_at DESC LIMIT $2 OFFSET $3`, [req.user.id, req.query.limit, req.query.offset]) });
+    `SELECT t.id, t.code, t.service, t.status, t.pickup_address, t.dropoff_address, t.final_fare, t.estimated_fare, t.payment_method, t.requested_at, t.completed_at,
+            (SELECT count(*) FROM disputes d WHERE d.trip_id=t.id OR d.order_id IN (SELECT id FROM orders WHERE trip_id=t.id))::int AS complaints,
+            (SELECT count(*) FROM disputes d WHERE (d.trip_id=t.id OR d.order_id IN (SELECT id FROM orders WHERE trip_id=t.id)) AND d.status NOT IN ('resolved','rejected'))::int AS open_complaints
+       FROM trips t WHERE t.driver_id=$1 ORDER BY t.requested_at DESC LIMIT $2 OFFSET $3`, [req.user.id, req.query.limit, req.query.offset]) });
 }));
 
 router.get('/earnings', validate({ query: z.object({ period: z.enum(['today', 'week', 'month']).default('today') }) }), ah(async (req, res) => {
