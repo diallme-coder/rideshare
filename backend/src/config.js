@@ -24,6 +24,12 @@ const config = {
     url: required('DATABASE_URL', isProd ? undefined : 'postgres://conakrygo:conakrygo@localhost:5432/conakrygo'),
     ssl: process.env.DATABASE_SSL === 'true',
     max: Number(process.env.DATABASE_POOL_MAX || 20),
+    // Optional Postgres schema, to share one database with other apps (e.g. a free Render database)
+    schema: (() => {
+      const v = (process.env.DATABASE_SCHEMA || '').trim();
+      if (v && !/^[a-z_][a-z0-9_]{0,62}$/.test(v)) throw new Error('DATABASE_SCHEMA must be a lowercase SQL identifier');
+      return v;
+    })(),
   },
   redisUrl: process.env.REDIS_URL || '',
 

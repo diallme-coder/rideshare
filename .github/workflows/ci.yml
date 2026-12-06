@@ -23,6 +23,7 @@ jobs:
         working-directory: backend
     env:
       DATABASE_URL: postgres://conakrygo:conakrygo@localhost:5432/conakrygo
+      DATABASE_SCHEMA: conakrygo
       JWT_SECRET: ci-secret-not-for-production
       SMS_WEBHOOK_SECRET: test-secret
       INTEGRATION: "1"
@@ -38,6 +39,10 @@ jobs:
       - run: npx eslint src tests scripts
       - run: node scripts/migrate.js
       - run: node scripts/seed.js
+      - name: Re-run boot steps (Render free plan runs them on every start)
+        run: node scripts/migrate.js && node scripts/seed.js && node scripts/create-super-admin.js --if-configured
+      - name: Tables live in the conakrygo schema
+        run: test "$(PGPASSWORD=conakrygo psql -h localhost -U conakrygo -tAc "select count(*) from information_schema.tables where table_schema='conakrygo' and table_name='trips'")" = 1
       - run: npm test
 
   web:

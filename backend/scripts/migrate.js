@@ -8,12 +8,17 @@
 const fs = require('fs');
 const path = require('path');
 const { pool } = require('../src/db');
+const config = require('../src/config');
 
 const root = path.resolve(__dirname, '../../database');
 
 async function main() {
   const client = await pool.connect();
   try {
+    if (config.db.schema) {
+      await client.query(`CREATE SCHEMA IF NOT EXISTS ${config.db.schema}`);
+      await client.query(`SET search_path TO ${config.db.schema}, public`);
+    }
     await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
     const done = new Set((await client.query('SELECT name FROM schema_migrations')).rows.map((r) => r.name));
     const files = [{ name: '001_init', file: path.join(root, 'schema.sql') }];

@@ -1,7 +1,7 @@
 {
   "name": "conakrygo-api",
   "version": "1.0.0",
-  "description": "ConakryGo API — rides, moto-taxi, delivery, food & shopping for Guinea",
+  "description": "ConakryGo API \u2014 rides, moto-taxi, delivery, food & shopping for Guinea",
   "main": "src/server.js",
   "private": true,
   "engines": {
@@ -15,7 +15,8 @@
     "db:migrate": "node scripts/migrate.js",
     "db:seed": "node scripts/seed.js",
     "db:setup": "node scripts/migrate.js && node scripts/seed.js",
-    "create-super-admin": "node scripts/create-super-admin.js"
+    "create-super-admin": "node scripts/create-super-admin.js",
+    "start:render": "node scripts/migrate.js && node scripts/seed.js && node scripts/create-super-admin.js --if-configured && node src/server.js"
   },
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",

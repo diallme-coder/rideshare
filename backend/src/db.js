@@ -15,6 +15,8 @@ const pool = new Pool({
   max: config.db.max,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5000,
+  // Every connection resolves names in our schema first (public stays for extensions)
+  options: config.db.schema ? `-c search_path=${config.db.schema},public` : undefined,
 });
 
 pool.on('error', (err) => logger.error({ err }, 'pg pool error'));
