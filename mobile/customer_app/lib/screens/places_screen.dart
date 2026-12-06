@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import 'map_picker_screen.dart';
+
 /// Icon for a saved place, by kind.
 IconData placeIcon(String kind) => switch (kind) {
       'home' => Icons.home_outlined,
@@ -183,11 +185,27 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> {
     }
   }
 
-  Future<void> _choose(Map<String, dynamic> landmark) async {
+  Future<void> _chooseOnMap(String title) async {
+    LatLngAddress? start;
+    try {
+      final places = await loadPlaces(context);
+      final current = places.where((p) => !p.isEmpty && (p.id == widget.target || p.kind == widget.target));
+      if (current.isNotEmpty) start = current.first.toLatLngAddress();
+    } on ApiException {
+      // start from the city centre
+    }
+    if (!mounted) return;
+    final spot = await context.push<LatLngAddress>('/map-pick', extra: MapPickArgs(title: title, start: start));
+    if (spot != null && mounted) await _save(spot);
+  }
+
+  Future<void> _choose(Map<String, dynamic> landmark) => _save(LatLngAddress.fromLandmark(landmark));
+
+  Future<void> _save(LatLngAddress chosen) async {
     if (_saving) return;
     setState(() => _saving = true);
     final api = context.read<Api>();
-    final spot = LatLngAddress.fromLandmark(landmark).toJson();
+    final spot = chosen.toJson();
     try {
       final Map<String, dynamic> r;
       if (_isSlot) {
@@ -228,6 +246,8 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> {
         )),
         if (_saving) const LinearProgressIndicator(),
         const SizedBox(height: 14),
+        ChooseOnMapTile(onTap: () => _chooseOnMap(title)),
+        const SizedBox(height: 4),
         Card(child: Column(children: [
           for (final l in _results)
             ListTile(

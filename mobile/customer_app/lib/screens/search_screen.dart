@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../state/booking.dart';
+import 'map_picker_screen.dart';
 
 /// Pickup / destination search using Conakry landmarks (works without Google quota and
 /// matches how people give directions: quartier + repère).
@@ -53,6 +54,23 @@ class _SearchScreenState extends State<SearchScreen> {
           ]),
         )),
         const SizedBox(height: 14),
+        ChooseOnMapTile(onTap: () async {
+          final forPickup = _editingPickup;
+          final spot = await context.push<LatLngAddress>('/map-pick', extra: MapPickArgs(
+            title: forPickup ? context.tr('pickup') : 'Destination',
+            start: forPickup ? booking.pickup : (booking.dropoff ?? booking.pickup),
+          ));
+          if (spot == null || !context.mounted) return;
+          if (forPickup) {
+            booking.setPickup(spot);
+            _from.text = spot.address;
+            setState(() => _editingPickup = false);
+          } else {
+            booking.setDropoff(spot);
+            context.pushReplacement('/ride');
+          }
+        }),
+        const SizedBox(height: 4),
         Card(child: Column(children: [
           for (final l in _results)
             ListTile(
