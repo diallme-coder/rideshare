@@ -51,6 +51,7 @@ class _DriverAppState extends State<DriverApp> {
       redirect: (_, s) => !session.isSignedIn ? (s.matchedLocation == '/login' ? null : '/login') : (s.matchedLocation == '/login' ? '/home' : null),
       routes: [
         GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
+        GoRoute(path: '/trip/:id', builder: (_, s) => TripDetailsScreen(tripId: s.pathParameters['id']!)),
         ShellRoute(
           builder: (context, state, child) => _Tabs(location: state.matchedLocation, child: child),
           routes: [

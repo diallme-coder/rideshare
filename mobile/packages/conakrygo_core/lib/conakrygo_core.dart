@@ -11,3 +11,5 @@ export 'src/session.dart';
 export 'src/realtime.dart';
 export 'src/push.dart';
 export 'src/widgets.dart';
+export 'src/complaints.dart';
+export 'src/trip_details.dart';

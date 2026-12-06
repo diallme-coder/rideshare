@@ -11,6 +11,7 @@ import 'screens/map_picker_screen.dart';
 import 'screens/package_screen.dart';
 import 'screens/places_screen.dart';
 import 'screens/profile_screen.dart';
+import 'screens/report_issue.dart';
 import 'screens/ride_options_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/trip_screen.dart';
@@ -38,6 +39,7 @@ GoRouter buildRouter(Session session) => GoRouter(
         ),
         GoRoute(path: '/search', builder: (_, __) => const SearchScreen()),
         GoRoute(path: '/places', builder: (_, __) => const PlacesScreen()),
+        GoRoute(path: '/trip-info/:id', builder: (_, s) => TripDetailsScreen(tripId: s.pathParameters['id']!, onReport: reportIssue)),
         GoRoute(path: '/map-pick', builder: (_, s) => MapPickerScreen(args: s.extra as MapPickArgs? ?? const MapPickArgs(title: ''))),
         GoRoute(path: '/places/pick/:target', builder: (_, s) => PlacePickerScreen(target: s.pathParameters['target']!)),
         GoRoute(path: '/ride', builder: (_, __) => const RideOptionsScreen()),

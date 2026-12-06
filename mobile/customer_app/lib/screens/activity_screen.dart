@@ -90,6 +90,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                 title: Text(t['dropoff_address'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text('${DateFormat.MMMd(lang).add_Hm().format(DateTime.parse(t['requested_at'] as String).toLocal())} · ${t['code']}'),
                 trailing: Text(gnf((t['final_fare'] ?? t['estimated_fare']) as num, locale: lang), style: const TextStyle(fontWeight: FontWeight.w800)),
+                onTap: () => context.push('/trip-info/${t['id']}'),
               ),
           ])),
           const SizedBox(height: 20),
