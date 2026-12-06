@@ -191,7 +191,18 @@
   R('GET', '/trips/:id/fellow-riders', () => ({ riders: ['Alpha Barry', 'Lansana Kaba', 'Ousmane Sow', 'Djénabou Sylla', 'Moussa Camara', 'Thierno Diallo', 'Mariama Soumah', 'Kadiatou Keïta'].map((n, i) => ({ id: 'r' + i, full_name: n, rating_avg: 4.8 })) }));
   R('GET', '/me/trips', () => ({ trips: myTrips }));
   R('GET', '/me/wallet', () => ({ balance: wallet.balance, entries: wallet.entries }));
-  R('GET', '/me/places', () => ({ places: [{ id: 'pl1', label: 'Maison', address: 'Kipé, Ratoma', lat: 9.596, lng: -13.655 }, { id: 'pl2', label: 'Bureau', address: 'Kaloum, Almamya', lat: 9.5092, lng: -13.7122 }] }));
+  const savedPlaces = [{ id: 'pl1', kind: 'home', label: 'Maison', address: 'Kipé, Ratoma', lat: 9.596, lng: -13.655 }, { id: 'pl2', kind: 'work', label: 'Bureau', address: 'Kaloum, Almamya', lat: 9.5092, lng: -13.7122 }];
+  const placeRank = { home: 0, work: 1, other: 2 };
+  R('GET', '/me/places', () => ({ places: [...savedPlaces].sort((a, b) => placeRank[a.kind] - placeRank[b.kind]) }));
+  R('POST', '/me/places', (b) => {
+    const kind = b.kind || 'other';
+    const slot = kind !== 'other' && savedPlaces.find((x) => x.kind === kind);
+    if (slot) { Object.assign(slot, { address: b.address, lat: b.lat, lng: b.lng, landmark: b.landmark || null }, b.label ? { label: b.label } : {}); return { place: slot }; }
+    const place = { id: 'pl' + Date.now(), kind, label: b.label || (kind === 'home' ? 'Maison' : kind === 'work' ? 'Bureau' : b.address.slice(0, 40)), address: b.address, landmark: b.landmark || null, lat: b.lat, lng: b.lng };
+    savedPlaces.push(place); return { place };
+  });
+  R('PATCH', '/me/places/:id', (b, _q, p) => { const pl = savedPlaces.find((x) => x.id === p.id); if (pl) Object.assign(pl, b); return { place: pl }; });
+  R('DELETE', '/me/places/:id', (_b, _q, p) => { const i = savedPlaces.findIndex((x) => x.id === p.id); if (i >= 0) savedPlaces.splice(i, 1); return { ok: true }; });
   R('POST', '/payments/top-up', () => ({ payment: { id: 'pay-demo', status: 'processing' }, action: { type: 'approve_on_phone' } }));
   R('GET', '/merchants', (_b, q) => ({ merchants: merchants.filter((m) => !q.get('category') || m.category === q.get('category')) }));
   R('GET', '/merchants/:id', (_b, _q, p) => ({ merchant: merchants.find((m) => m.id === p.id), products: products[p.id] || [], categories: [] }));

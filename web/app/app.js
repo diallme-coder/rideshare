@@ -34,6 +34,42 @@
   const topbar = (title, back = 'home', right = '') => `<div class="topbar"><button class="icon-btn" data-back="${back}" aria-label="${t('back')}">${icons.back}</button><h2 class="grow">${esc(title)}</h2>${right}</div>`;
   function bindBack(el) { $$('[data-back]', el).forEach((b) => b.addEventListener('click', () => go('/' + b.dataset.back))); }
 
+  // ------------------------------------------------------------------ saved places: home and work are always offered
+  const L = (fr, en) => (state.lang === 'en' ? en : fr);
+  const PLACE_ICON = { home: 'home', work: 'briefcase', other: 'pin' };
+  const slotName = (kind) => (kind === 'home' ? L('Maison', 'Home') : L('Bureau', 'Work'));
+  const smallIcon = (name, px = 15) => icons[name].replace('<svg', `<svg style="width:${px}px;height:${px}px"`);
+  function withSlots(places) {
+    const list = places.map((p) => ({ ...p, kind: p.kind || 'other' }));
+    const slot = (k) => list.find((p) => p.kind === k) || { kind: k, label: slotName(k), empty: true };
+    return [slot('home'), slot('work'), ...list.filter((p) => p.kind === 'other')];
+  }
+  function renamePlace(place, done) {
+    modal(`<h2>${L('Renommer', 'Rename')}</h2><p class="small muted" style="margin-top:4px">${esc(place.address || '')}</p>
+      <form id="rn" class="col" style="gap:12px;margin-top:14px">
+        <input class="input lg" id="nm" maxlength="40" value="${esc(place.label)}" required>
+        <div class="row" style="gap:8px"><button type="button" class="btn ghost grow" data-close>${L('Annuler', 'Cancel')}</button><button class="btn grow">${L('Enregistrer', 'Save')}</button></div>
+      </form>`, {
+      onMount: (m, close) => {
+        const inp = $('#nm', m); inp.focus(); inp.select();
+        $('#rn', m).addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try { await api('PATCH', `/me/places/${place.id}`, { label: inp.value.trim() }); close(); toast(L('Nom enregistré', 'Name saved')); done(); } catch (err) { toast(err.message); }
+        });
+      },
+    });
+  }
+  function confirmDelete(place, done) {
+    const slot = place.kind !== 'other';
+    modal(`<h2>${slot ? L('Effacer cette adresse ?', 'Clear this address?') : L('Supprimer ce lieu ?', 'Delete this place?')}</h2>
+      <p class="small muted" style="margin-top:6px"><b>${esc(place.label)}</b> · ${esc(place.address)}</p>
+      <div class="row" style="gap:8px;margin-top:16px"><button class="btn ghost grow" data-close>${L('Annuler', 'Cancel')}</button><button class="btn grow" id="yes" style="background:var(--danger,#C8102E)">${slot ? L('Effacer', 'Clear') : L('Supprimer', 'Delete')}</button></div>`, {
+      onMount: (m, close) => $('#yes', m).addEventListener('click', async () => {
+        try { await api('DELETE', `/me/places/${place.id}`); close(); done(); } catch (err) { toast(err.message); }
+      }),
+    });
+  }
+
   // ------------------------------------------------------------------ login (phone + OTP)
   route('login', () => {
     const el = screen(`
@@ -144,8 +180,18 @@
     $('#wallet', el).addEventListener('click', (e) => { if (!e.target.closest('#topup')) go('/wallet'); });
     api('GET', '/me/wallet').then((w) => { $('#bal', el).textContent = money(w.balance); }).catch(() => {});
     api('GET', '/me/places').then((r) => {
-      $('#places', el).innerHTML = r.places.map((p) => `<button class="chip" data-lat="${p.lat}" data-lng="${p.lng}" data-a="${esc(p.address)}">${icons.pin.replace('<svg', '<svg style="width:15px;height:15px"')} ${esc(p.label)}</button>`).join('');
-      $$('#places .chip', el).forEach((c) => c.addEventListener('click', () => { S.booking.dropoff = { lat: +c.dataset.lat, lng: +c.dataset.lng, address: c.dataset.a }; S.booking.pickup = S.booking.pickup || DEFAULT_PICKUP; go('/ride'); }));
+      const items = withSlots(r.places);
+      $('#places', el).innerHTML = items.map((p, i) => (p.empty
+        ? `<button class="chip" data-i="${i}" style="border:1.5px dashed var(--line);background:transparent;color:var(--muted)">${smallIcon('plus')} ${esc(p.label)}</button>`
+        : `<button class="chip" data-i="${i}">${smallIcon(PLACE_ICON[p.kind])} ${esc(p.label)}</button>`)).join('')
+        + `<button class="chip" id="manage-places" title="${L('Mes adresses', 'My places')}" aria-label="${L('Mes adresses', 'My places')}">${smallIcon('edit')}</button>`;
+      $$('#places [data-i]', el).forEach((c) => c.addEventListener('click', () => {
+        const p = items[+c.dataset.i];
+        if (p.empty) { S.afterPick = 'home'; return go('/pick/' + p.kind); }
+        S.booking.dropoff = { lat: +p.lat, lng: +p.lng, address: p.address, landmark: p.landmark || undefined };
+        S.booking.pickup = S.booking.pickup || DEFAULT_PICKUP; go('/ride');
+      }));
+      $('#manage-places', el).addEventListener('click', () => go('/places'));
     }).catch(() => {});
     $('#notif', el).addEventListener('click', () => toast(state.lang === 'en' ? 'No new notifications' : 'Aucune nouvelle notification'));
   });
@@ -666,6 +712,72 @@
   });
 
   // ------------------------------------------------------------------ profile & settings
+  // ------------------------------------------------------------------ my places (home, work, others): set, rename, move, delete
+  route('places', async () => {
+    const el = screen(`${topbar(L('Mes adresses', 'My places'), 'profile')}<div class="screen-pad col">
+      <p class="small muted">${L('Enregistrez votre maison, votre bureau et vos lieux habituels pour commander en un geste. Renommez-les quand vous voulez.', 'Save your home, work and usual places to book in one tap. Rename them any time.')}</p>
+      <div class="card" style="padding:4px 16px"><div class="list" id="pl"><div class="empty">…</div></div></div>
+      <button class="btn outline block" id="add">${smallIcon('plus', 18)} ${L('Ajouter une adresse', 'Add a place')}</button>
+    </div>`);
+    bindBack(el);
+    let items = [];
+    const load = async () => {
+      items = withSlots((await api('GET', '/me/places')).places);
+      $('#pl', el).innerHTML = items.map((p, i) => `<div class="list-item" data-i="${i}" style="cursor:pointer">
+        <div style="width:40px;height:40px;border-radius:12px;background:var(--green-50);display:grid;place-items:center;color:var(--green-700);flex:0 0 auto">${smallIcon(PLACE_ICON[p.kind], 20)}</div>
+        <div class="grow" style="min-width:0"><b>${esc(p.label)}</b>
+          <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.empty ? L('Aucune adresse — touchez pour ajouter', 'No address yet — tap to add') : esc(p.address)}</div></div>
+        ${p.empty ? '<span class="muted">›</span>'
+          : `<button class="icon-btn" data-act="rename" title="${L('Renommer', 'Rename')}" aria-label="${L('Renommer', 'Rename')}" style="width:36px;height:36px;box-shadow:none;flex:0 0 auto">${smallIcon('edit', 17)}</button>
+             <button class="icon-btn" data-act="delete" title="${L('Supprimer', 'Delete')}" aria-label="${L('Supprimer', 'Delete')}" style="width:36px;height:36px;box-shadow:none;flex:0 0 auto">${smallIcon('trash', 17)}</button>`}
+      </div>`).join('');
+    };
+    CG.on($('#pl', el), 'click', '.list-item', (e, it) => {
+      const p = items[+it.dataset.i];
+      const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'rename') return renamePlace(p, load);
+      if (act === 'delete') return confirmDelete(p, load);
+      S.afterPick = 'places';
+      go('/pick/' + (p.empty ? p.kind : p.id)); // set the address, or move an existing place
+    });
+    $('#add', el).addEventListener('click', () => { S.afterPick = 'places'; go('/pick/new'); });
+    load().catch((err) => toast(err.message));
+  });
+
+  // Address picker for saved places. target: 'home' | 'work' | 'new' | <place id>
+  route('pick', (target = 'new') => {
+    const isSlot = target === 'home' || target === 'work';
+    const title = isSlot ? `${L('Adresse', 'Address')} · ${slotName(target)}` : target === 'new' ? L('Nouvelle adresse', 'New place') : L('Modifier l\'adresse', 'Change address');
+    const back = S.afterPick || 'places';
+    const el = screen(`${topbar(title, back)}<div class="screen-pad" style="padding-top:4px">
+      <div class="card row">${smallIcon('search', 20)}<input class="input" id="q" placeholder="${L('Quartier, repère, rue…', 'Neighbourhood, landmark, street…')}" autofocus style="border:0;box-shadow:none"></div>
+      <p class="tiny muted" style="margin:14px 2px 6px;text-transform:uppercase;letter-spacing:.06em;font-weight:700">${t('search_place')}</p>
+      <div class="card" style="padding:4px 14px"><div class="list" id="results"></div></div>
+    </div>`);
+    bindBack(el);
+    const search = async (q) => {
+      const r = await api('GET', '/landmarks' + (q ? '?q=' + encodeURIComponent(q) : ''));
+      $('#results', el).innerHTML = r.landmarks.map((l) => `<div class="list-item" data-lat="${l.lat}" data-lng="${l.lng}" data-name="${esc(l.name)}" style="cursor:pointer">
+        <div style="width:36px;height:36px;border-radius:12px;background:#F1F4F2;display:grid;place-items:center">${smallIcon('pin', 18)}</div>
+        <div class="grow"><b>${esc(l.name)}</b><div class="small muted">Conakry</div></div></div>`).join('') || '<div class="empty">—</div>';
+    };
+    $('#q', el).addEventListener('input', (e) => search(e.target.value));
+    CG.on($('#results', el), 'click', '.list-item', async (_e, it) => {
+      const spot = { address: it.dataset.name, lat: +it.dataset.lat, lng: +it.dataset.lng };
+      try {
+        if (isSlot) await api('POST', '/me/places', { kind: target, ...spot });
+        else if (target === 'new') {
+          const { place } = await api('POST', '/me/places', { kind: 'other', label: spot.address.slice(0, 40), ...spot });
+          go('/' + back);
+          return renamePlace(place, () => render()); // let them name it right away ("Chez Tata", "École des enfants"…)
+        } else await api('PATCH', `/me/places/${target}`, spot);
+        toast(L('Adresse enregistrée', 'Address saved'));
+        go('/' + back);
+      } catch (err) { toast(err.message); }
+    });
+    search('');
+  });
+
   route('profile', () => {
     const u = CG.session()?.user || {};
     const el = screen(`<div class="topbar"><h2 class="grow">${t('profile')}</h2></div><div class="screen-pad col">
@@ -673,6 +785,7 @@
       <div class="card" style="padding:4px 16px"><div class="list">
         <div class="list-item">${icons.globe.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<b class="grow">${t('language')}</b><div class="seg" id="lang"><button data-l="fr" class="${state.lang === 'fr' ? 'active' : ''}">FR</button><button data-l="en" class="${state.lang === 'en' ? 'active' : ''}">EN</button></div></div>
         <div class="list-item">${icons.signal.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<div class="grow"><b>${t('low_data')}</b><div class="small muted">${t('low_data_sub')}</div></div><label class="toggle"><input type="checkbox" id="low" ${state.lowData ? 'checked' : ''}><span></span></label></div>
+        <a class="list-item" href="#/places" style="color:inherit">${icons.home.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<div class="grow"><b>${state.lang === 'en' ? 'My places' : 'Mes adresses'}</b><div class="small muted">${state.lang === 'en' ? 'Home, work and saved places' : 'Maison, bureau et lieux enregistrés'}</div></div><span class="muted">›</span></a>
         <a class="list-item" href="#/activity" style="color:inherit">${icons.clock.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<b class="grow">${state.lang === 'en' ? 'My reservations' : 'Mes réservations'}</b><span class="muted">›</span></a>
         <div class="list-item">${icons.users.replace('<svg', '<svg style="width:22px;height:22px;color:var(--green-600)"')}<b class="grow">${t('emergency_contacts')}</b><span class="muted">›</span></div>
       </div></div>
