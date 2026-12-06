@@ -70,7 +70,14 @@ function createApp() {
   // Static web apps (customer web app, driver web, merchant portal, admin, super admin)
   const webDir = path.resolve(__dirname, '../../web');
   if (fs.existsSync(webDir)) {
-    app.use(express.static(webDir, { maxAge: config.isProd ? '1h' : 0, index: 'index.html' }));
+    // HTML/JS/CSS keep their names across releases, so browsers must revalidate them (a 304 costs a few bytes);
+    // images and fonts can be reused for a day.
+    app.use(express.static(webDir, {
+      index: 'index.html',
+      setHeaders: (res, filePath) => {
+        res.set('Cache-Control', /\.(html|js|css|webmanifest)$/.test(filePath) || !config.isProd ? 'no-cache' : 'public, max-age=86400');
+      },
+    }));
     app.get('/t/:token', (_req, res) => res.sendFile(path.join(webDir, 'track.html')));
     app.get(['/pay/return', '/pay/cancel'], (_req, res) => res.sendFile(path.join(webDir, 'pay-return.html')));
   }
