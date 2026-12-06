@@ -15,6 +15,11 @@ services:
     region: frankfurt            # closest Render region to West Africa
     plan: starter
     rootDir: backend
+    buildFilter:                 # the API also serves web/ and runs database/, so changes there must redeploy too
+      paths:
+        - backend/**
+        - web/**
+        - database/**
     buildCommand: npm install --omit=dev
     preDeployCommand: node scripts/migrate.js && node scripts/seed.js && node scripts/create-super-admin.js --if-configured
     startCommand: node src/server.js
