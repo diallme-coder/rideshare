@@ -298,3 +298,30 @@ Messages (SMS + push + in-app, in the person's language) come from templates the
 | `POST` | `/admin/templates/preview` | `templates.manage` or `applications.read` | Renders with sample values |
 
 Deactivating an account (user status, driver suspend, merchant status, staff status) requires a reason, which is sent in the `deactivated` message.
+
+### Roles and access levels
+
+| Role (code) | Access level | Main permissions | Demo login |
+|---|---|---|---|
+| Super Admin (`super_admin`) | Full system access | everything | superadmin@demo.gn |
+| Admin (`admin`) | Daily operations | everything except pricing, zones, settings, roles, audit, legal steps, message wording | admin@demo.gn |
+| Operations Manager (`operations_manager`) | Drivers & trips | trips (view, manage, book), drivers (view, suspend), SOS, disputes, ops analytics | operations@demo.gn |
+| Dispatcher (`call_center_agent`) | Manual booking & support | book for callers, reassign/cancel trips, SOS, call log | dispatcher@demo.gn |
+| Finance Manager (`finance`) | Payments & commissions | payments, refunds, payouts, finance analytics, commission rates | finance@demo.gn |
+| Marketing Manager (`marketing_manager`) | Promotions & referrals | promo codes, broadcasts, referral programme | marketing@demo.gn |
+| Driver Manager (`driver_manager`) | Driver onboarding | driver documents step, suspend/reinstate drivers | drivermanager@demo.gn |
+| Merchant Manager (`merchant_manager`) | Stores & restaurants | store check step, merchant status, merchant complaints | merchantmanager@demo.gn |
+| Customer Support (`support_agent`) | Customer assistance | accounts (read), trips, payments (read), disputes, SOS | support@demo.gn |
+| Legal (`legal`) | Legal checks & official messages | legal approval steps, message templates | legal@demo.gn |
+| Driver (`driver`) | Driver app | — | driver@demo.gn |
+| Merchant (`merchant_owner`, `merchant_staff`) | Merchant portal | own store | merchant@demo.gn, staff@demo.gn |
+| Customer (`customer`) | Customer app | — | customer@demo.gn |
+
+Super admins can still tick or untick any permission per role (Super Admin → Roles & permissions).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| `GET` | `/admin/commissions` | `commissions.manage` or `analytics.finance` | Per service and per merchant |
+| `PUT` | `/admin/commissions/services/:service` | `commissions.manage` | `{ commissionPct, zoneId }` |
+| `PATCH` | `/admin/merchants/:id` | `merchants.approve` (status) / `commissions.manage` (commission) | |
+| `GET` | `/admin/referrals?from=&to=` | `referrals.read` | Totals, top referrers, latest referred sign-ups |

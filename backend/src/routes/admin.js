@@ -190,10 +190,13 @@ router.get('/merchants', requirePermission('merchants.read'), validate({ query: 
        FROM merchants m JOIN users u ON u.id=m.owner_id WHERE ($1::account_status IS NULL OR m.status=$1)
       ORDER BY (m.status='pending') DESC, m.created_at DESC LIMIT $2 OFFSET $3`, [req.query.status || null, req.query.limit, req.query.offset]) });
 }));
-router.patch('/merchants/:id', requirePermission('merchants.approve'), validate({
+router.patch('/merchants/:id', requireAnyPermission('merchants.approve', 'commissions.manage'), validate({
   params: idParam,
   body: z.object({ status: z.enum(['active', 'suspended', 'banned']).optional(), commissionPct: z.number().min(0).max(50).optional(), reason: z.string().trim().max(300).optional() }),
 }), ah(async (req, res) => {
+  // Store status belongs to the merchant team; commission rates to finance
+  if (req.body.status && !req.perms.has('merchants.approve')) throw new AppError(403, 'MISSING_PERMISSION', 'Forbidden', { anyOf: ['merchants.approve'] });
+  if (req.body.commissionPct !== undefined && !req.perms.has('commissions.manage')) throw new AppError(403, 'MISSING_PERMISSION', 'Forbidden', { anyOf: ['commissions.manage'] });
   const before = await db.one('SELECT id, status, owner_id FROM merchants WHERE id=$1', [req.params.id]);
   if (!before) throw notFound('merchant');
   if (req.body.status && ['suspended', 'banned'].includes(req.body.status) && (req.body.reason || '').length < 3) {
@@ -210,6 +213,50 @@ router.patch('/merchants/:id', requirePermission('merchants.approve'), validate(
     await approvals.accountStatusChanged({ userId: before.owner_id, accountType: 'merchant', merchantId: m.id, from: before.status, to: m.status, reason: req.body.reason });
   }
   res.json({ merchant: m });
+}));
+
+// ---------- Commissions (Finance Manager) ----------
+router.get('/commissions', requireAnyPermission('commissions.manage', 'analytics.finance'), ah(async (_req, res) => {
+  const services = await db.many(
+    `SELECT p.service, p.zone_id, z.name AS zone_name, p.commission_pct, p.is_active FROM pricing_rules p LEFT JOIN zones z ON z.id=p.zone_id
+      ORDER BY p.service, p.zone_id NULLS FIRST`);
+  const merchantsList = await db.many(
+    `SELECT m.id, m.name, m.category, m.status, m.commission_pct,
+            (SELECT coalesce(sum(o.subtotal),0) FROM orders o WHERE o.merchant_id=m.id AND o.status='delivered' AND o.created_at > now()-interval '30 days')::bigint AS sales_30d
+       FROM merchants m WHERE m.status <> 'deleted' ORDER BY m.name`);
+  res.json({ services, merchants: merchantsList });
+}));
+router.put('/commissions/services/:service', requirePermission('commissions.manage'), validate({
+  params: z.object({ service: z.enum(['ride_car', 'ride_comfort', 'moto_taxi', 'tricycle', 'package', 'food', 'shopping']) }),
+  body: z.object({ commissionPct: z.number().min(0).max(50), zoneId: z.number().int().nullable().default(null) }),
+}), ah(async (req, res) => {
+  const before = await db.one('SELECT commission_pct FROM pricing_rules WHERE service=$1 AND zone_id IS NOT DISTINCT FROM $2', [req.params.service, req.body.zoneId]);
+  if (!before) throw notFound('pricing rule');
+  const rule = await db.one(
+    `UPDATE pricing_rules SET commission_pct=$3, updated_at=now() WHERE service=$1 AND zone_id IS NOT DISTINCT FROM $2 RETURNING service, zone_id, commission_pct`,
+    [req.params.service, req.body.zoneId, req.body.commissionPct]);
+  await audit(req, 'commission.update', 'pricing_rule', `${req.params.service}:${req.body.zoneId ?? 'all'}`, before, { commission_pct: rule.commission_pct });
+  res.json({ rule });
+}));
+
+// ---------- Referrals (Marketing Manager) ----------
+router.get('/referrals', requirePermission('referrals.read'), validate({ query: range }), ah(async (req, res) => {
+  const { from, to } = req.query;
+  const totals = await db.one(
+    `SELECT count(*)::int AS referred,
+            count(*) FILTER (WHERE EXISTS (SELECT 1 FROM trips t WHERE t.customer_id=u.id AND t.status='completed'))::int AS converted,
+            count(DISTINCT u.referred_by)::int AS referrers
+       FROM users u WHERE u.referred_by IS NOT NULL AND u.created_at BETWEEN $1 AND $2`, [from, to]);
+  const top = await db.many(
+    `SELECT r.id, r.full_name, r.role, r.referral_code, count(u.id)::int AS referred,
+            count(u.id) FILTER (WHERE EXISTS (SELECT 1 FROM trips t WHERE t.customer_id=u.id AND t.status='completed'))::int AS converted
+       FROM users u JOIN users r ON r.id=u.referred_by WHERE u.created_at BETWEEN $1 AND $2
+      GROUP BY r.id ORDER BY referred DESC, converted DESC LIMIT 20`, [from, to]);
+  const recent = await db.many(
+    `SELECT u.full_name, u.role, u.created_at, r.full_name AS referrer_name, r.referral_code,
+            EXISTS (SELECT 1 FROM trips t WHERE t.customer_id=u.id AND t.status='completed') AS converted
+       FROM users u JOIN users r ON r.id=u.referred_by WHERE u.created_at BETWEEN $1 AND $2 ORDER BY u.created_at DESC LIMIT 30`, [from, to]);
+  res.json({ totals, top, recent, from, to });
 }));
 
 // ---------- Trips ----------

@@ -8,7 +8,7 @@ const cache = require('../lib/cache');
 const { ah, AppError, notFound } = require('../lib/errors');
 const { validate, audit } = require('../middleware/common');
 const { authenticate, requirePermission, invalidatePrincipal } = require('../middleware/auth');
-const { PERMISSIONS, ROLE_PERMISSIONS, STAFF_ROLES } = require('../rbac/permissions');
+const { PERMISSIONS, ROLE_PERMISSIONS, ROLE_INFO, STAFF_ROLES } = require('../rbac/permissions');
 const approvals = require('../services/approvals');
 const { normalizeGuineaPhone } = require('../lib/phone');
 const { z, idParam, service } = require('./schemas');
@@ -16,7 +16,7 @@ const { z, idParam, service } = require('./schemas');
 const router = express.Router();
 router.use(authenticate);
 
-const ROLES = ['customer', 'driver', 'merchant_owner', 'merchant_staff', 'support_agent', 'call_center_agent', 'finance', 'admin', 'super_admin'];
+const ROLES = Object.keys(ROLE_INFO);
 
 // ---------- Roles & permissions ----------
 router.get('/roles', requirePermission('roles.manage'), ah(async (_req, res) => {
@@ -25,7 +25,7 @@ router.get('/roles', requirePermission('roles.manage'), ah(async (_req, res) => 
     const fromDb = rows.filter((x) => x.role === r).map((x) => x.permission_code);
     return [r, fromDb.length ? fromDb : ROLE_PERMISSIONS[r]];
   }));
-  res.json({ permissions: PERMISSIONS, roles: ROLES, matrix });
+  res.json({ permissions: PERMISSIONS, roles: ROLES, roleInfo: ROLE_INFO, staffRoles: STAFF_ROLES, matrix });
 }));
 
 router.put('/roles/:role/permissions', requirePermission('roles.manage'), validate({

@@ -420,7 +420,7 @@
   }
 
   // ---------------------------------------------------------------- accounts: find anyone, deactivate / reactivate with a message
-  const ROLE_NAME = { customer: L('Client', 'Customer'), driver: L('Chauffeur', 'Driver'), merchant_owner: L('Marchand', 'Merchant'), merchant_staff: L('Employé marchand', 'Merchant staff'), support_agent: 'Support', call_center_agent: L('Centre d\'appels', 'Call center'), finance: 'Finance', legal: L('Juridique', 'Legal'), admin: 'Admin', super_admin: 'Super admin' };
+  const ROLE_NAME = new Proxy({}, { get: (_t, r) => CG.roleName(r) });
   async function accounts(el, role = 'all', q = '') {
     const qs = new URLSearchParams({ limit: '50' });
     if (role !== 'all') qs.set('role', role);
@@ -529,6 +529,50 @@
     });
   }
 
+  // ---------------------------------------------------------------- commissions (Finance Manager)
+  async function commissions(el) {
+    const [r, me] = await Promise.all([api('GET', '/admin/commissions'), api('GET', '/me')]);
+    const canEdit = (me.permissions || []).includes('commissions.manage') || CG.state.demo;
+    el.innerHTML = `<p class="muted" style="margin-bottom:12px">${L('Part prélevée par ConakryGo sur chaque course et chaque commande. Chaque changement est journalisé.', 'ConakryGo\'s share of each trip and order. Every change is audited.')}</p>
+      <div class="grid-2" style="align-items:start">
+        <div class="card"><h3>${L('Par service', 'Per service')}</h3><div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Service</th><th>Zone</th><th>Commission</th><th></th></tr></thead><tbody>
+          ${r.services.map((x, i) => `<tr><td><b>${esc(SERVICE[x.service] || x.service)}</b></td><td class="small muted">${esc(x.zone_name || L('Toutes', 'All'))}</td>
+            <td><div class="row" style="gap:4px"><input class="input num" data-svc="${i}" value="${x.commission_pct}" ${canEdit ? '' : 'disabled'} style="width:72px;padding:7px"> %</div></td>
+            <td>${canEdit ? `<button class="btn xs" data-save-svc="${i}">${CG.t('save')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>
+        <div class="card"><h3>${L('Par marchand', 'Per merchant')}</h3><div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>${L('Marchand', 'Merchant')}</th><th>${L('Ventes 30 j', 'Sales 30d')}</th><th>Commission</th><th></th></tr></thead><tbody>
+          ${r.merchants.map((m, i) => `<tr><td><b class="small">${esc(m.name)}</b><div class="tiny muted">${esc(m.category)} · ${badge(m.status)}</div></td><td class="num small">${money(m.sales_30d)}</td>
+            <td><div class="row" style="gap:4px"><input class="input num" data-m="${i}" value="${m.commission_pct}" ${canEdit ? '' : 'disabled'} style="width:72px;padding:7px"> %</div></td>
+            <td>${canEdit ? `<button class="btn xs" data-save-m="${i}">${CG.t('save')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div></div>`;
+    $$('[data-save-svc]', el).forEach((b) => b.addEventListener('click', async () => {
+      const x = r.services[+b.dataset.saveSvc];
+      try { await api('PUT', `/admin/commissions/services/${x.service}`, { commissionPct: +$(`[data-svc="${b.dataset.saveSvc}"]`, el).value, zoneId: x.zone_id }); toast(L('Commission enregistrée', 'Commission saved')); } catch (err) { toast(err.message); }
+    }));
+    $$('[data-save-m]', el).forEach((b) => b.addEventListener('click', async () => {
+      const m = r.merchants[+b.dataset.saveM];
+      try { await api('PATCH', `/admin/merchants/${m.id}`, { commissionPct: +$(`[data-m="${b.dataset.saveM}"]`, el).value }); toast(L('Commission enregistrée', 'Commission saved')); } catch (err) { toast(err.message); }
+    }));
+  }
+
+  // ---------------------------------------------------------------- referrals (Marketing Manager)
+  async function referrals(el, days = '30') {
+    const from = new Date(Date.now() - (+days) * 86400000).toISOString();
+    const r = await api('GET', '/admin/referrals?from=' + encodeURIComponent(from));
+    const rate = r.totals.referred ? Math.round((r.totals.converted / r.totals.referred) * 100) : 0;
+    el.innerHTML = `<div class="row" style="gap:8px;margin-bottom:14px">${[['7', L('7 jours', '7 days')], ['30', L('30 jours', '30 days')], ['90', L('90 jours', '90 days')]].map(([k, l]) => `<a class="chip ${k === days ? 'active' : ''}" href="#/referrals/${k}">${l}</a>`).join('')}</div>
+      <div class="kpis">${kpi(L('Inscrits parrainés', 'Referred sign-ups'), r.totals.referred, '', 'hero')}${kpi(L('Ont fait une course', 'Took a ride'), r.totals.converted, `<div class="delta">${rate}% ${L('de conversion', 'conversion')}</div>`)}${kpi(L('Parrains actifs', 'Active referrers'), r.totals.referrers)}</div>
+      <div class="grid-2" style="margin-top:16px;align-items:start">
+        <div class="card"><h3>${L('Meilleurs parrains', 'Top referrers')}</h3>${table(r.top, [
+          { label: L('Parrain', 'Referrer'), render: (x) => `<div class="row">${avatar(x.full_name, 'sm')}<div><b class="small">${esc(x.full_name)}</b><div class="tiny muted">${esc(CG.roleName(x.role))} · <span class="plate">${esc(x.referral_code || '')}</span></div></div></div>` },
+          { label: L('Invités', 'Invited'), key: 'referred' }, { label: L('Convertis', 'Converted'), key: 'converted' },
+        ], { empty: L('Aucun parrainage sur la période', 'No referrals in this period') }).html}</div>
+        <div class="card"><h3>${L('Derniers inscrits parrainés', 'Latest referred sign-ups')}</h3>${table(r.recent, [
+          { label: L('Inscrit', 'Sign-up'), render: (x) => `<b class="small">${esc(x.full_name)}</b><div class="tiny muted">${CG.date(x.created_at)} · ${esc(CG.roleName(x.role))}</div>` },
+          { label: L('Parrain', 'Referrer'), render: (x) => `<span class="small">${esc(x.referrer_name)}</span>` },
+          { label: L('Course faite', 'Rode'), render: (x) => (x.converted ? '<span class="badge">✓</span>' : '<span class="badge gray">—</span>') },
+        ], { empty: '—' }).html}</div></div>
+      <p class="small muted" style="margin-top:12px">${L('Chaque client et chauffeur a un code de parrainage dans son profil ; il est saisi à l\'inscription.', 'Every customer and driver has a referral code in their profile; it is entered at sign-up.')} <a href="#/promos">${L('Gérer les promotions', 'Manage promotions')} →</a></p>`;
+  }
+
   CGConsole.start({
     brand: L('Tableau de bord Admin', 'Admin Dashboard'), home: 'overview',
     nav: [
@@ -548,7 +592,9 @@
       { section: L('Finance & croissance', 'Finance & growth') },
       { id: 'payments', label: L('Paiements', 'Payments'), icon: 'cash', perm: 'payments.read', render: payments },
       { id: 'payouts', label: L('Retraits', 'Payouts'), icon: 'wallet', perm: 'payouts.approve', render: payouts },
+      { id: 'commissions', label: L('Commissions', 'Commissions'), icon: 'chart', perm: ['commissions.manage', 'analytics.finance'], render: commissions },
       { id: 'promos', label: L('Promos & notifications', 'Promos & broadcast'), icon: 'tag', perm: 'promos.manage', render: promos },
+      { id: 'referrals', label: L('Parrainages', 'Referrals'), icon: 'gift', perm: 'referrals.read', render: referrals },
       { id: 'analytics', label: L('Analyses', 'Analytics'), icon: 'chart', perm: 'analytics.read', render: analytics },
     ],
   });

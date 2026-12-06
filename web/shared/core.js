@@ -227,6 +227,12 @@
     root.addEventListener(event, (e) => { const el = e.target.closest(selector); if (el && root.contains(el)) fn(e, el); });
   }
 
+  // ------------------------------------------------------------------ Roles: name and access level (same as backend ROLE_INFO)
+  const ROLES = {"super_admin": ["Super Admin", "Super Admin", "Accès complet au système", "Full system access"], "admin": ["Administrateur", "Admin", "Opérations quotidiennes", "Daily operations"], "operations_manager": ["Responsable des opérations", "Operations Manager", "Chauffeurs et courses", "Drivers & trips"], "call_center_agent": ["Dispatcheur", "Dispatcher", "Réservations manuelles et assistance", "Manual booking & support"], "finance": ["Responsable financier", "Finance Manager", "Paiements et commissions", "Payments & commissions"], "marketing_manager": ["Responsable marketing", "Marketing Manager", "Promotions et parrainages", "Promotions & referrals"], "driver_manager": ["Responsable chauffeurs", "Driver Manager", "Intégration des chauffeurs", "Driver onboarding"], "merchant_manager": ["Responsable marchands", "Merchant Manager", "Boutiques et restaurants", "Stores & restaurants"], "support_agent": ["Support client", "Customer Support", "Assistance aux clients", "Customer assistance"], "legal": ["Juriste", "Legal", "Contrôles juridiques et messages officiels", "Legal checks & official messages"], "driver": ["Chauffeur", "Driver", "Application chauffeur", "Driver app"], "merchant_owner": ["Marchand", "Merchant", "Portail marchand", "Merchant portal"], "merchant_staff": ["Employé marchand", "Merchant staff", "Portail marchand (commandes)", "Merchant portal (orders)"], "customer": ["Client", "Customer", "Application client", "Customer app"]};
+  const STAFF_ROLES = ['super_admin', 'admin', 'operations_manager', 'call_center_agent', 'finance', 'marketing_manager', 'driver_manager', 'merchant_manager', 'support_agent', 'legal'];
+  const roleName = (r) => (ROLES[r] ? ROLES[r][state.lang === 'en' ? 1 : 0] : r);
+  const roleAccess = (r) => (ROLES[r] ? ROLES[r][state.lang === 'en' ? 3 : 2] : '');
+
   // ------------------------------------------------------------------ Complaints attached to a trip / order
   // Same block in the customer, driver and merchant apps. `list` comes from GET /trips/:id, /orders/:id…
   const COMPLAINT_STATUS = { open: ['amber', 'En cours d\'examen', 'Under review'], investigating: ['blue', 'En cours d\'examen', 'Under review'], awaiting_reply: ['amber', 'Réponse attendue', 'Reply needed'],
@@ -456,6 +462,6 @@
   function setLowData(v) { state.lowData = !!v; store.set('lowData', !!v); applyPrefs(); }
 
   window.CG = { cfg, state, store, t, dict, money, compact, time, date, esc, icons, serviceArt, logo, avatar, api, session, setSession, enableDemo,
-    realtime, toast, modal, $, $$, on, complaintsBlock, bindComplaints, mountMap, mountPickerMap, canPickOnMap, fakeRoute, barChart, lineChart, donut, applyPrefs, setLang, setLowData };
+    realtime, toast, modal, $, $$, on, ROLES, STAFF_ROLES, roleName, roleAccess, complaintsBlock, bindComplaints, mountMap, mountPickerMap, canPickOnMap, fakeRoute, barChart, lineChart, donut, applyPrefs, setLang, setLowData };
   document.addEventListener('DOMContentLoaded', applyPrefs);
 })();

@@ -106,17 +106,22 @@
     'calls.log': 'Log calls', 'payments.read': 'View payments', 'payments.refund': 'Refund', 'payouts.approve': 'Approve payouts', 'disputes.read': 'View disputes', 'disputes.handle': 'Handle disputes',
     'disputes.resolve': 'Resolve disputes', 'sos.handle': 'SOS response', 'analytics.read': 'Ops analytics', 'analytics.finance': 'Finance analytics', 'promos.manage': 'Promotions',
     'notifications.broadcast': 'Broadcast', 'pricing.manage': 'Pricing', 'zones.manage': 'Zones', 'settings.manage': 'Settings', 'roles.manage': 'Roles & staff', 'audit.read': 'Audit log',
-    'applications.read': 'View applications', 'applications.legal_review': 'Legal review', 'applications.approve': 'Final approval', 'templates.manage': 'Message templates' };
+    'applications.read': 'View applications', 'applications.legal_review': 'Legal review', 'applications.approve': 'Final approval', 'templates.manage': 'Message templates',
+    'commissions.manage': 'Commission rates', 'referrals.read': 'Referral programme' };
   const ALL = Object.keys(PERMS);
   const matrix = {
     support_agent: ['users.read', 'drivers.read', 'merchants.read', 'trips.read', 'payments.read', 'disputes.read', 'disputes.handle', 'sos.handle', 'calls.log'],
-    call_center_agent: ['users.read', 'trips.read', 'trips.book_on_behalf', 'calls.log', 'disputes.read', 'merchants.read'],
-    finance: ['payments.read', 'payments.refund', 'payouts.approve', 'analytics.read', 'analytics.finance', 'trips.read', 'merchants.read', 'drivers.read'],
+    call_center_agent: ['users.read', 'trips.read', 'trips.book_on_behalf', 'trips.manage', 'calls.log', 'disputes.read', 'sos.handle', 'merchants.read'],
+    finance: ['payments.read', 'payments.refund', 'payouts.approve', 'analytics.read', 'analytics.finance', 'commissions.manage', 'trips.read', 'merchants.read', 'drivers.read'],
     legal: ['applications.read', 'applications.legal_review', 'templates.manage', 'users.read', 'drivers.read', 'merchants.read', 'audit.read'],
+    operations_manager: ['users.read', 'drivers.read', 'drivers.suspend', 'trips.read', 'trips.manage', 'trips.book_on_behalf', 'calls.log', 'sos.handle', 'disputes.read', 'disputes.handle', 'analytics.read', 'applications.read', 'merchants.read'],
+    marketing_manager: ['promos.manage', 'notifications.broadcast', 'referrals.read', 'analytics.read', 'users.read'],
+    driver_manager: ['drivers.read', 'drivers.verify', 'drivers.suspend', 'applications.read', 'users.read', 'trips.read', 'disputes.read'],
+    merchant_manager: ['merchants.read', 'merchants.approve', 'applications.read', 'users.read', 'disputes.read', 'disputes.handle'],
     admin: ALL.filter((p) => !['pricing.manage', 'zones.manage', 'settings.manage', 'roles.manage', 'audit.read', 'applications.legal_review', 'templates.manage'].includes(p)),
     super_admin: ALL,
   };
-  const staff = [['Kadija Sacko', 'super_admin'], ['Boubacar Fofana', 'admin'], ['Nènè Bangoura', 'support_agent'], ['Lansana Conté', 'call_center_agent'], ['Aminata Touré', 'call_center_agent'], ['Sekouba Kaba', 'finance']]
+  const staff = [['Kadija Sacko', 'super_admin'], ['Boubacar Fofana', 'admin'], ['Nènè Bangoura', 'support_agent'], ['Lansana Conté', 'call_center_agent'], ['Aminata Touré', 'call_center_agent'], ['Sekouba Kaba', 'finance', ['Mohamed Soumah', 'operations_manager'], ['Nènè Bah', 'marketing_manager'], ['Abdoulaye Kanté', 'driver_manager'], ['Fatoumata Bangoura', 'merchant_manager'], ['Aïcha Diallo', 'legal']]]
     .map(([n, r], i) => ({ id: 'st-' + i, full_name: n, role: r, email: n.toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '').replace(' ', '.') + '@conakrygo.gn', status: 'active', last_login_at: ago(i * 90 + 5), phone: '+22462000000' + i }));
   const pricing = Object.entries(RULES).map(([service, [base, km, minute, minimum, fee]], i) => ({ id: i + 1, service, zone_name: null, base_fare: base, per_km: km, per_minute: minute, minimum_fare: minimum, booking_fee: fee, cancellation_fee: 3000, commission_pct: service.startsWith('ride') ? 15 : 12, max_surge: 2, is_active: true }));
   const zones = [['KALOUM', 'Kaloum', 9.5092, -13.7122, 3500], ['DIXINN', 'Dixinn', 9.547, -13.675, 3500], ['MATAM', 'Matam', 9.533, -13.655, 3500], ['RATOMA', 'Ratoma', 9.59, -13.64, 6000], ['MATOTO', 'Matoto', 9.565, -13.615, 6000], ['DUBREKA', 'Dubréka', 9.791, -13.523, 8000], ['COYAH', 'Coyah', 9.7066, -13.387, 8000]]
@@ -424,7 +429,17 @@
   R('POST', '/callcenter/trips', (b) => ({ trip: { id: id(), code: code('CG'), status: b.scheduledFor ? 'requested' : 'searching', scheduled_for: b.scheduledFor || null, safety_pin: String(1000 + Math.floor(rnd() * 8999)), channel: 'call_center' }, customer: { fullName: b.callerName } }));
 
   // Super admin
-  R('GET', '/super/roles', () => ({ permissions: PERMS, roles: Object.keys(matrix), matrix }));
+  R('GET', '/super/roles', () => ({ permissions: PERMS, roles: Object.keys(matrix), staffRoles: CG.STAFF_ROLES, matrix }));
+  R('GET', '/admin/commissions', () => ({
+    services: Object.keys(RULES).map((service) => ({ service, zone_id: null, zone_name: null, commission_pct: service === 'moto_taxi' ? 12 : 15, is_active: true })),
+    merchants: merchants.map((m, i) => ({ id: m.id, name: m.name, category: m.category, status: i === 4 ? 'pending' : 'active', commission_pct: 12, sales_30d: r500(4200000 - i * 600000) })),
+  }));
+  R('PUT', '/admin/commissions/services/:service', (b, _q, p) => ({ rule: { service: p.service, zone_id: b.zoneId, commission_pct: b.commissionPct } }));
+  R('GET', '/admin/referrals', () => {
+    const top = Array.from({ length: 6 }, (_, i) => ({ id: 'ref-' + i, full_name: name(), role: i % 3 === 1 ? 'driver' : 'customer', referral_code: 'CG' + (0xA1B2C3 + i * 977).toString(16).toUpperCase(), referred: 14 - i * 2, converted: 9 - i }));
+    const recent = Array.from({ length: 8 }, (_, i) => ({ full_name: name(), role: 'customer', created_at: ago(i * 300 + 40), referrer_name: top[i % 6].full_name, referral_code: top[i % 6].referral_code, converted: i % 3 !== 0 }));
+    return { totals: { referred: 62, converted: 38, referrers: 21 }, top, recent };
+  });
   R('PUT', '/super/roles/:role/permissions', (b, _q, p) => { matrix[p.role] = b.permissions; return { role: p.role, permissions: b.permissions }; });
   R('GET', '/super/staff', () => ({ staff }));
   R('POST', '/super/staff', (b) => { const s = { id: id(), full_name: b.fullName, role: b.role, email: b.email, phone: b.phone, status: 'active' }; staff.push(s); return { staff: s }; });

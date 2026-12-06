@@ -68,7 +68,7 @@ Environment variables (in addition to the ones in `backend/.env.example`):
 - `DATABASE_URL`: the database's **Internal Database URL**, with `DATABASE_SSL=false`.
 - `DATABASE_SCHEMA=conakrygo`: the schema that holds every ConakryGo table.
 - `SMS_PROVIDER=console`: until an SMS gateway is set up; login codes are then printed in the service logs.
-- `DEMO_PASSWORD`: optional. When set (with `SEED_DEMO=true`), one demo account per role signs in with this password: `customer@demo.gn`, `driver@demo.gn`, `moto@demo.gn`, `merchant@demo.gn`, `staff@demo.gn`, `support@demo.gn`, `callcenter@demo.gn`, `finance@demo.gn`, `legal@demo.gn`, `admin@demo.gn`, `superadmin@demo.gn`. Remove the variable and redeploy to switch these logins off.
+- `DEMO_PASSWORD`: optional. When set (with `SEED_DEMO=true`), one demo account per role signs in with this password: `customer@demo.gn`, `driver@demo.gn`, `moto@demo.gn`, `merchant@demo.gn`, `staff@demo.gn`, `support@demo.gn`, `dispatcher@demo.gn`, `operations@demo.gn`, `marketing@demo.gn`, `drivermanager@demo.gn`, `merchantmanager@demo.gn`, `finance@demo.gn`, `legal@demo.gn`, `admin@demo.gn`, `superadmin@demo.gn`. Remove the variable and redeploy to switch these logins off.
 - `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PHONE`, `SUPER_ADMIN_PASSWORD` (12+ characters): optional. When set, the first super admin is created or updated at boot. Remove `SUPER_ADMIN_PASSWORD` afterwards.
 
 Limits of the free plan: the service sleeps after 15 minutes without traffic (the first request then takes about a minute), background jobs such as reservation reminders run only while it is awake, and a free database expires after 30 days.

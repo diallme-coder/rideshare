@@ -33,6 +33,39 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
   const pickup = { lat: 9.5375, lng: -13.6775, address: 'Dixinn, Conakry', landmark: 'Université Gamal' };
   const dropoff = { lat: 9.5880, lng: -13.6450, address: 'Bambeto, Ratoma' };
 
+  await t.test('staff roles: each access level reaches its own area only', async () => {
+    if (process.env.DEMO_PASSWORD !== 'demo') return;
+    const login = async (email) => (await api('post', '/auth/login').send({ login: email, password: 'demo' })).body.accessToken;
+    const expect = {
+      'operations@demo.gn': { ok: ['/admin/trips', '/admin/drivers', '/admin/sos', '/admin/disputes'], no: ['/admin/payments', '/admin/promos', '/admin/payouts'] },
+      'dispatcher@demo.gn': { ok: ['/admin/trips', '/admin/sos'], no: ['/admin/drivers', '/admin/payments', '/admin/promos'] },
+      'finance@demo.gn': { ok: ['/admin/payments', '/admin/commissions', '/admin/payouts'], no: ['/admin/promos', '/admin/referrals', '/admin/sos'] },
+      'marketing@demo.gn': { ok: ['/admin/promos', '/admin/referrals'], no: ['/admin/payments', '/admin/drivers', '/admin/commissions'] },
+      'drivermanager@demo.gn': { ok: ['/admin/drivers', '/admin/approvals'], no: ['/admin/payments', '/admin/merchants', '/admin/promos'] },
+      'merchantmanager@demo.gn': { ok: ['/admin/merchants', '/admin/approvals'], no: ['/admin/payments', '/admin/drivers', '/admin/commissions'] },
+      'support@demo.gn': { ok: ['/admin/disputes', '/admin/users'], no: ['/admin/payouts', '/admin/promos', '/admin/commissions'] },
+    };
+    for (const [email, { ok, no }] of Object.entries(expect)) {
+      const tok = await login(email);
+      for (const path of ok) assert.equal((await api('get', path, tok)).status, 200, `${email} should open ${path}`);
+      for (const path of no) assert.equal((await api('get', path, tok)).status, 403, `${email} should not open ${path}`);
+    }
+    // Commission rates belong to finance; the merchant team manages stores but not commissions
+    const fin = await login('finance@demo.gn');
+    const mm = await login('merchantmanager@demo.gn');
+    let r = await api('put', '/admin/commissions/services/moto_taxi', fin).send({ commissionPct: 11 });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(Number(r.body.rule.commission_pct), 11);
+    const merchant = await db.one(`SELECT id FROM merchants WHERE status='active' LIMIT 1`);
+    assert.equal((await api('patch', `/admin/merchants/${merchant.id}`, mm).send({ commissionPct: 5 })).status, 403);
+    assert.equal((await api('patch', `/admin/merchants/${merchant.id}`, fin).send({ commissionPct: 12 })).status, 200);
+    // Roles page shows every role with its access level
+    const sa = await login('superadmin@demo.gn');
+    const roles = (await api('get', '/super/roles', sa)).body;
+    assert.equal(roles.roleInfo.marketing_manager.access_en, 'Promotions & referrals');
+    assert.ok(roles.staffRoles.includes('legal') && roles.staffRoles.includes('driver_manager'));
+  });
+
   await t.test('approvals: driver goes through documents → legal → final, with legal-team messages', async () => {
     const hash = await bcrypt.hash('approvals test password', 4);
     await db.query(`INSERT INTO users (phone, email, full_name, role, password_hash) VALUES

@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const { pool } = require('../src/db');
-const { PERMISSIONS, ROLE_PERMISSIONS } = require('../src/rbac/permissions');
+const { PERMISSIONS, ROLE_PERMISSIONS, DEFAULT_GRANT_UPDATES } = require('../src/rbac/permissions');
 const { seedDemoAccounts } = require('./demo-accounts');
 
 async function main() {
@@ -41,6 +41,21 @@ async function main() {
     await client.query(
       `INSERT INTO app_settings (key, value, description) VALUES ('rbac.seeded_roles', $1, 'Roles whose default permissions were applied (internal)')
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify([...seededRoles])]);
+    // One-off additions to existing roles' defaults (each applied once)
+    const doneRow = await client.query(`SELECT value FROM app_settings WHERE key = 'rbac.applied_updates'`);
+    const done = new Set(doneRow.rows[0]?.value || []);
+    for (const u of DEFAULT_GRANT_UPDATES) {
+      if (done.has(u.id)) continue;
+      if (!firstRun) {
+        for (const [role, perms] of Object.entries(u.grants)) {
+          for (const p of perms) granted += (await client.query('INSERT INTO role_permissions (role, permission_code) VALUES ($1,$2) ON CONFLICT DO NOTHING', [role, p])).rowCount;
+        }
+      }
+      done.add(u.id);
+    }
+    await client.query(
+      `INSERT INTO app_settings (key, value, description) VALUES ('rbac.applied_updates', $1, 'Role permission updates already applied (internal)')
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify([...done])]);
     if (granted) console.log(`Role permissions granted: ${granted}.`);
     if (process.env.SEED_DEMO === 'false') await client.query(`SET LOCAL conakrygo.skip_demo = 'on'`);
     await client.query(fs.readFileSync(path.resolve(__dirname, '../../database/seed.sql'), 'utf8'));

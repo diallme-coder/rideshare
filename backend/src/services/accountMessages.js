@@ -56,9 +56,10 @@ function smsInfo(text) {
   return { encoding: gsm ? 'GSM-7' : 'UCS-2', length, parts, nonGsmChars: gsm ? [] : [...new Set(chars.filter((c) => !GSM.includes(c) && !GSM_EXT.includes(c)))] };
 }
 
+const { ROLE_INFO } = require('../rbac/permissions');
 const ROLE_NAMES = {
-  fr: { support_agent: 'Support client', call_center_agent: "Centre d'appels", finance: 'Finance', legal: 'Juridique', admin: 'Administration', super_admin: 'Direction' },
-  en: { support_agent: 'Customer support', call_center_agent: 'Call center', finance: 'Finance', legal: 'Legal', admin: 'Administration', super_admin: 'Management' },
+  fr: Object.fromEntries(Object.entries(ROLE_INFO).map(([k, v]) => [k, v.fr])),
+  en: Object.fromEntries(Object.entries(ROLE_INFO).map(([k, v]) => [k, v.en])),
 };
 
 async function supportPhone() {

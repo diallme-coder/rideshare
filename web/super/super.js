@@ -4,16 +4,23 @@
   const { money, esc, api, toast, modal, $, $$, avatar, icons } = CG;
   const { table, kpi, badge, SERVICE, en } = CGConsole;
   const L = (fr, e) => (en() ? e : fr);
-  const ROLE_LABEL = { support_agent: L('Support', 'Support'), call_center_agent: L('Centre d\'appels', 'Call center'), finance: 'Finance', legal: L('Juridique', 'Legal'), admin: 'Admin', super_admin: 'Super admin',
-    merchant_owner: L('Marchand', 'Merchant'), merchant_staff: L('Employé marchand', 'Merchant staff'), driver: L('Chauffeur', 'Driver'), customer: L('Client', 'Customer') };
+  const ROLE_LABEL = new Proxy({}, { get: (_t, r) => CG.roleName(r) });
 
   async function roles(el) {
     const r = await api('GET', '/super/roles');
-    const staffRoles = ['support_agent', 'call_center_agent', 'finance', 'admin', 'super_admin'];
+    const staffRoles = r.staffRoles || CG.STAFF_ROLES;
     const groups = {};
     Object.keys(r.permissions).forEach((p) => { if (p.startsWith('merchant.own')) return; const g = p.split('.')[0]; (groups[g] = groups[g] || []).push(p); });
-    el.innerHTML = `<p class="muted" style="margin-bottom:12px">${L('Cochez les permissions de chaque rôle. Les changements s\'appliquent en moins d\'une minute et sont journalisés.', 'Tick the permissions for each role. Changes apply within a minute and are audited.')}</p>
-      <div class="tbl-wrap"><table class="tbl perm-grid"><thead><tr><th>${L('Permission', 'Permission')}</th>${staffRoles.map((x) => `<th>${ROLE_LABEL[x]}</th>`).join('')}</tr></thead><tbody>
+    const appRoles = Object.keys(CG.ROLES).filter((x) => !staffRoles.includes(x));
+    el.innerHTML = `<h3 style="margin-bottom:10px">${L('Rôles et niveaux d\'accès', 'Roles and access levels')}</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-bottom:18px">
+        ${staffRoles.map((x) => `<div class="card flat" style="padding:12px"><b class="small">${esc(CG.roleName(x))}</b><div class="tiny muted">${esc(CG.roleAccess(x))}</div>
+          <div class="tiny" style="margin-top:6px"><span class="badge gray">${(r.matrix[x] || []).length} ${L('permissions', 'permissions')}</span> <span class="badge" style="background:var(--forest);color:#fff">${L('Console', 'Console')}</span></div></div>`).join('')}
+        ${appRoles.map((x) => `<div class="card flat" style="padding:12px"><b class="small">${esc(CG.roleName(x))}</b><div class="tiny muted">${esc(CG.roleAccess(x))}</div>
+          <div class="tiny" style="margin-top:6px"><span class="badge gray">${L('Application', 'App')}</span></div></div>`).join('')}
+      </div>
+      <p class="muted" style="margin-bottom:12px">${L('Cochez les permissions de chaque rôle. Les changements s\'appliquent en moins d\'une minute et sont journalisés.', 'Tick the permissions for each role. Changes apply within a minute and are audited.')}</p>
+      <div class="tbl-wrap"><table class="tbl perm-grid"><thead><tr><th>${L('Permission', 'Permission')}</th>${staffRoles.map((x) => `<th title="${esc(CG.roleAccess(x))}">${esc(ROLE_LABEL[x])}<div class="tiny muted" style="font-weight:500;text-transform:none;letter-spacing:0">${esc(CG.roleAccess(x))}</div></th>`).join('')}</tr></thead><tbody>
       ${Object.entries(groups).map(([g, ps]) => `<tr><td colspan="${staffRoles.length + 1}" style="background:#FAFBFA;font-weight:800;text-transform:uppercase;font-size:11px;letter-spacing:.08em;color:var(--muted)">${esc(g)}</td></tr>
         ${ps.map((p) => `<tr><td><b class="small">${esc(p)}</b><div class="tiny muted">${esc(r.permissions[p])}</div></td>${staffRoles.map((role) => `<td><input type="checkbox" data-role="${role}" data-p="${p}" ${(r.matrix[role] || []).includes(p) ? 'checked' : ''} ${role === 'super_admin' && p === 'roles.manage' ? 'disabled' : ''} style="width:18px;height:18px;accent-color:var(--green-500)"></td>`).join('')}</tr>`).join('')}`).join('')}
       </tbody></table></div>
@@ -31,7 +38,8 @@
     const r = await api('GET', '/super/staff');
     const tb = table(r.staff, [
       { label: L('Membre', 'Member'), render: (s) => `<div class="row">${avatar(s.full_name, 'sm')}<div><b>${esc(s.full_name)}</b><div class="tiny muted">${esc(s.email || '')}</div></div></div>` },
-      { label: L('Rôle', 'Role'), render: (s) => `<select class="input" data-role="${s.id}" style="padding:6px 10px;width:auto">${['support_agent', 'call_center_agent', 'finance', 'legal', 'admin', 'super_admin'].map((x) => `<option value="${x}" ${x === s.role ? 'selected' : ''}>${ROLE_LABEL[x]}</option>`).join('')}</select>` },
+      { label: L('Rôle', 'Role'), render: (s) => `<select class="input" data-role="${s.id}" style="padding:6px 10px;width:auto">${CG.STAFF_ROLES.map((x) => `<option value="${x}" ${x === s.role ? 'selected' : ''}>${esc(ROLE_LABEL[x])}</option>`).join('')}</select>` },
+      { label: L('Niveau d\'accès', 'Access level'), render: (s) => `<span class="small muted">${esc(CG.roleAccess(s.role))}</span>` },
       { label: L('Dernière connexion', 'Last login'), render: (s) => s.last_login_at ? `${CG.date(s.last_login_at)} ${CG.time(s.last_login_at)}` : '—' },
       { label: L('Statut', 'Status'), render: (s) => badge(s.status) },
       { label: '', render: (s) => (s.status === 'pending' ? `<a class="btn xs" href="/admin/#/approvals/open/staff">${L('En approbation', 'In approval')} →</a>`
@@ -49,7 +57,7 @@
     }));
     $('#add', el).addEventListener('click', () => modal(`<h2>${L('Nouveau membre', 'New staff member')}</h2><div class="col" style="margin-top:12px">
       <input class="input" id="n" placeholder="${L('Nom complet', 'Full name')}"><input class="input" id="e" type="email" placeholder="email@conakrygo.gn"><input class="input" id="p" placeholder="${L('Téléphone', 'Phone')}">
-      <select class="input" id="r">${['support_agent', 'call_center_agent', 'finance', 'legal', 'admin'].map((x) => `<option value="${x}">${ROLE_LABEL[x]}</option>`).join('')}</select>
+      <select class="input" id="r">${CG.STAFF_ROLES.filter((x) => x !== 'super_admin').map((x) => `<option value="${x}">${esc(ROLE_LABEL[x])} — ${esc(CG.roleAccess(x))}</option>`).join('')}</select>
       <p class="tiny muted">${L('Le nouveau membre passe par les étapes d\'approbation de l\'équipe (contrat, validation par la direction) avant de pouvoir se connecter.', 'The new member goes through the staff approval steps (contract, management approval) before they can sign in.')}</p>
       <input class="input" id="pw" type="password" placeholder="${L('Mot de passe temporaire (12+)', 'Temporary password (12+)')}"><button class="btn" id="save">${L('Créer', 'Create')}</button></div>`, {
       onMount: (m, close) => $('#save', m).addEventListener('click', async () => {
