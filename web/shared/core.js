@@ -267,6 +267,20 @@
     return svgMap(el, opts);
   }
 
+  // Free-moving map for choosing a spot under a fixed centre pointer. Resolves to null when Google Maps
+  // is not available (no key, or data saver on) — callers then hide the "pick on the map" option.
+  const canPickOnMap = () => !!cfg.mapsKey && !state.lowData;
+  async function mountPickerMap(el, { center, onMove, onIdle }) {
+    const maps = await loadGoogleMaps();
+    if (!maps) return null;
+    el.innerHTML = '';
+    const map = new maps.Map(el, { center, zoom: 17, disableDefaultUI: true, zoomControl: true, styles: MAP_STYLE, gestureHandling: 'greedy', clickableIcons: false });
+    map.addListener('dragstart', () => onMove?.());
+    map.addListener('zoom_changed', () => onMove?.());
+    map.addListener('idle', () => { const c = map.getCenter(); onIdle?.({ lat: c.lat(), lng: c.lng() }); });
+    return { setCenter: (p) => { onMove?.(); map.panTo(p); map.setZoom(17); } };
+  }
+
   function googleMap(maps, el, opts) {
     el.innerHTML = '';
     const center = opts.center || opts.pickup || { lat: 9.5370, lng: -13.6773 };
@@ -411,6 +425,6 @@
   function setLowData(v) { state.lowData = !!v; store.set('lowData', !!v); applyPrefs(); }
 
   window.CG = { cfg, state, store, t, dict, money, compact, time, date, esc, icons, serviceArt, logo, avatar, api, session, setSession, enableDemo,
-    realtime, toast, modal, $, $$, on, mountMap, fakeRoute, barChart, lineChart, donut, applyPrefs, setLang, setLowData };
+    realtime, toast, modal, $, $$, on, mountMap, mountPickerMap, canPickOnMap, fakeRoute, barChart, lineChart, donut, applyPrefs, setLang, setLowData };
   document.addEventListener('DOMContentLoaded', applyPrefs);
 })();

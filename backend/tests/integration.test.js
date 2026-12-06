@@ -33,6 +33,15 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
   const pickup = { lat: 9.5375, lng: -13.6775, address: 'Dixinn, Conakry', landmark: 'Université Gamal' };
   const dropoff = { lat: 9.5880, lng: -13.6450, address: 'Bambeto, Ratoma' };
 
+  await t.test('locate: a map pin gets an address from the nearest landmark', async () => {
+    const r = await api('get', '/locate?lat=9.5452&lng=-13.6662&lang=fr');
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.landmark, 'Marché Madina');
+    assert.equal(r.body.source, 'landmark');
+    assert.ok(r.body.address.length > 0);
+    assert.equal((await api('get', '/locate?lat=abc&lng=1')).status, 400);
+  });
+
   await t.test('saved places: home and work slots, rename, move, other places', async () => {
     const c = await otpLogin('+224622777001', 'customer', 'Places Tester');
     const tok = c.accessToken;

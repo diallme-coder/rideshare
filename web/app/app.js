@@ -1,7 +1,7 @@
 /* ConakryGo — customer web app (mirrors the Flutter customer app). */
 (function () {
   'use strict';
-  const { t, money, esc, icons, serviceArt, logo, avatar, api, toast, modal, $, $$, mountMap, state } = CG;
+  const { t, money, esc, icons, serviceArt, logo, avatar, api, toast, modal, $, $$, mountMap, mountPickerMap, canPickOnMap, state } = CG;
   const root = document.getElementById('app');
 
   const DEFAULT_PICKUP = { lat: 9.5420, lng: -13.6730, address: 'Université Gamal Abdel Nasser', landmark: 'Dixinn' };
@@ -59,6 +59,16 @@
       },
     });
   }
+  // "Choose on the map" row shown above search results when Google Maps is available
+  const onMapRow = () => (canPickOnMap() ? `<button class="card row" id="onmap" style="width:100%;text-align:left;margin-bottom:12px;cursor:pointer">
+      <div style="width:36px;height:36px;border-radius:12px;background:var(--green-50);color:var(--green-700);display:grid;place-items:center;flex:0 0 auto">${smallIcon('map', 19)}</div>
+      <div class="grow"><b>${L('Choisir sur la carte', 'Choose on the map')}</b><div class="small muted">${L('Placez le pointeur sur le bon endroit', 'Put the pointer on the exact spot')}</div></div><span class="muted">›</span></button>` : '');
+  // Opens the map with a centre pointer. onConfirm({ lat, lng, address, landmark }) runs when the customer confirms.
+  function pickOnMap({ title, start, back, onConfirm }) {
+    S.mapPick = { title, start: start || S.booking.pickup || DEFAULT_PICKUP, back, onConfirm };
+    go('/mappick');
+  }
+
   function confirmDelete(place, done) {
     const slot = place.kind !== 'other';
     modal(`<h2>${slot ? L('Effacer cette adresse ?', 'Clear this address?') : L('Supprimer ce lieu ?', 'Delete this place?')}</h2>
@@ -213,11 +223,23 @@
             <input class="input" id="to" placeholder="${t('dropoff')}" value="${esc(S.booking.dropoff?.address || '')}" autofocus>
           </div>
         </div>
-        <p class="tiny muted" style="margin:14px 2px 6px;text-transform:uppercase;letter-spacing:.06em;font-weight:700">${t('search_place')}</p>
+        <div style="height:12px"></div>${onMapRow()}
+        <p class="tiny muted" style="margin:2px 2px 6px;text-transform:uppercase;letter-spacing:.06em;font-weight:700">${t('search_place')}</p>
         <div class="card" style="padding:4px 14px"><div class="list" id="results"></div></div>
       </div>`);
     bindBack(el);
     let target = 'to';
+    $('#onmap', el)?.addEventListener('click', () => {
+      const forPickup = target === 'from';
+      pickOnMap({
+        title: forPickup ? t('pickup') : t('dropoff'),
+        start: forPickup ? S.booking.pickup : (S.booking.dropoff || S.booking.pickup),
+        back: 'search',
+        onConfirm: (spot) => {
+          if (forPickup) { S.booking.pickup = spot; go('/search'); } else { S.booking.dropoff = spot; go('/ride'); }
+        },
+      });
+    });
     const search = async (q) => {
       const r = await api('GET', '/landmarks' + (q ? '?q=' + encodeURIComponent(q) : ''));
       $('#results', el).innerHTML = r.landmarks.map((l) => `<div class="list-item" data-lat="${l.lat}" data-lng="${l.lng}" data-name="${esc(l.name)}" style="cursor:pointer">
@@ -751,19 +773,12 @@
     const back = S.afterPick || 'places';
     const el = screen(`${topbar(title, back)}<div class="screen-pad" style="padding-top:4px">
       <div class="card row">${smallIcon('search', 20)}<input class="input" id="q" placeholder="${L('Quartier, repère, rue…', 'Neighbourhood, landmark, street…')}" autofocus style="border:0;box-shadow:none"></div>
-      <p class="tiny muted" style="margin:14px 2px 6px;text-transform:uppercase;letter-spacing:.06em;font-weight:700">${t('search_place')}</p>
+      <div style="height:12px"></div>${onMapRow()}
+      <p class="tiny muted" style="margin:2px 2px 6px;text-transform:uppercase;letter-spacing:.06em;font-weight:700">${t('search_place')}</p>
       <div class="card" style="padding:4px 14px"><div class="list" id="results"></div></div>
     </div>`);
     bindBack(el);
-    const search = async (q) => {
-      const r = await api('GET', '/landmarks' + (q ? '?q=' + encodeURIComponent(q) : ''));
-      $('#results', el).innerHTML = r.landmarks.map((l) => `<div class="list-item" data-lat="${l.lat}" data-lng="${l.lng}" data-name="${esc(l.name)}" style="cursor:pointer">
-        <div style="width:36px;height:36px;border-radius:12px;background:#F1F4F2;display:grid;place-items:center">${smallIcon('pin', 18)}</div>
-        <div class="grow"><b>${esc(l.name)}</b><div class="small muted">Conakry</div></div></div>`).join('') || '<div class="empty">—</div>';
-    };
-    $('#q', el).addEventListener('input', (e) => search(e.target.value));
-    CG.on($('#results', el), 'click', '.list-item', async (_e, it) => {
-      const spot = { address: it.dataset.name, lat: +it.dataset.lat, lng: +it.dataset.lng };
+    const save = async (spot) => {
       try {
         if (isSlot) await api('POST', '/me/places', { kind: target, ...spot });
         else if (target === 'new') {
@@ -774,8 +789,69 @@
         toast(L('Adresse enregistrée', 'Address saved'));
         go('/' + back);
       } catch (err) { toast(err.message); }
+    };
+    $('#onmap', el)?.addEventListener('click', async () => {
+      let start;
+      if (!isSlot && target !== 'new') start = (await api('GET', '/me/places').catch(() => ({ places: [] }))).places.find((p) => p.id === target);
+      else if (isSlot) start = (await api('GET', '/me/places').catch(() => ({ places: [] }))).places.find((p) => p.kind === target);
+      pickOnMap({ title, start: start && { lat: +start.lat, lng: +start.lng }, back: 'pick/' + target, onConfirm: save });
     });
+    const search = async (q) => {
+      const r = await api('GET', '/landmarks' + (q ? '?q=' + encodeURIComponent(q) : ''));
+      $('#results', el).innerHTML = r.landmarks.map((l) => `<div class="list-item" data-lat="${l.lat}" data-lng="${l.lng}" data-name="${esc(l.name)}" style="cursor:pointer">
+        <div style="width:36px;height:36px;border-radius:12px;background:#F1F4F2;display:grid;place-items:center">${smallIcon('pin', 18)}</div>
+        <div class="grow"><b>${esc(l.name)}</b><div class="small muted">Conakry</div></div></div>`).join('') || '<div class="empty">—</div>';
+    };
+    $('#q', el).addEventListener('input', (e) => search(e.target.value));
+    CG.on($('#results', el), 'click', '.list-item', (_e, it) => save({ address: it.dataset.name, lat: +it.dataset.lat, lng: +it.dataset.lng }));
     search('');
+  });
+
+  // ------------------------------------------------------------------ choose a spot on the map with the centre pointer
+  route('mappick', async () => {
+    const mp = S.mapPick;
+    if (!mp) return go('/home');
+    const pin = `<svg width="46" height="58" viewBox="0 0 46 58" aria-hidden="true"><path d="M23 56S42 38.6 42 23A19 19 0 0 0 4 23c0 15.6 19 33 19 33z" fill="#12362A"/><circle cx="23" cy="23" r="8.5" fill="#23A35E" stroke="#fff" stroke-width="3.5"/></svg>`;
+    const el = screen(`
+      <div class="map-wrap full"><div class="map-canvas" id="map"></div>
+        <div style="position:absolute;left:50%;top:42%;width:12px;height:5px;margin:-2px 0 0 -6px;border-radius:50%;background:rgba(14,26,20,.28);pointer-events:none"></div>
+        <div id="pin" style="position:absolute;left:50%;top:42%;transform:translate(-50%,-100%);pointer-events:none;transition:transform .18s ease">${pin}</div>
+        <div class="map-overlay-top" style="align-items:center"><button class="icon-btn" data-back="${esc(mp.back)}" aria-label="${t('back')}">${icons.back}</button>
+          <div class="card small" style="padding:8px 12px;border-radius:14px"><b>${esc(mp.title)}</b></div><span class="grow"></span>
+          <button class="icon-btn" id="me" title="${L('Ma position', 'My location')}" aria-label="${L('Ma position', 'My location')}">${icons.nav}</button></div>
+      </div>
+      <div class="sheet" style="padding-bottom:22px">
+        <p class="tiny muted" style="text-transform:uppercase;letter-spacing:.06em;font-weight:700">${L('Déplacez la carte sous le pointeur', 'Move the map under the pointer')}</p>
+        <div class="row" style="margin:10px 0 14px;align-items:flex-start">${smallIcon('pin', 22)}<div class="grow"><b id="addr" style="font-size:17px">…</b><div class="small muted" id="near"></div></div></div>
+        <button class="btn block" id="ok" disabled>${L('Confirmer cette adresse', 'Confirm this address')}</button>
+      </div>`);
+    bindBack(el);
+    let spot = null, seq = 0;
+    const moving = () => {
+      seq++; spot = null;
+      $('#pin', el).style.transform = 'translate(-50%,-118%)';
+      $('#addr', el).textContent = '…'; $('#near', el).textContent = ''; $('#ok', el).disabled = true;
+    };
+    const settle = async (c) => {
+      const mine = ++seq;
+      $('#pin', el).style.transform = 'translate(-50%,-100%)';
+      try {
+        const r = await api('GET', `/locate?lat=${c.lat.toFixed(6)}&lng=${c.lng.toFixed(6)}&lang=${state.lang}`);
+        if (mine !== seq) return; // the map moved again meanwhile
+        spot = { lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6), address: r.address, landmark: r.landmark };
+        $('#addr', el).textContent = r.address;
+        $('#near', el).textContent = r.address === r.landmark ? 'Conakry' : `${L('Repère', 'Landmark')} : ${r.landmark} · ${r.landmarkDistanceM < 1000 ? r.landmarkDistanceM + ' m' : (r.landmarkDistanceM / 1000).toFixed(1) + ' km'}`;
+        $('#ok', el).disabled = false;
+      } catch (err) { if (mine === seq) { $('#addr', el).textContent = err.message; } }
+    };
+    const map = await mountPickerMap($('#map', el), { center: { lat: +mp.start.lat, lng: +mp.start.lng }, onMove: moving, onIdle: settle });
+    if (!map) { toast(L('Carte indisponible (mode économie de données ?)', 'Map unavailable (data saver on?)')); return go('/' + mp.back); }
+    $('#me', el).addEventListener('click', () => {
+      if (!navigator.geolocation) return toast(L('Position indisponible', 'Location unavailable'));
+      navigator.geolocation.getCurrentPosition((pos) => map.setCenter({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        () => toast(L('Autorisez la localisation pour utiliser votre position', 'Allow location access to use your position')), { enableHighAccuracy: true, timeout: 10000 });
+    });
+    $('#ok', el).addEventListener('click', () => { if (spot) { S.mapPick = null; mp.onConfirm(spot); } });
   });
 
   route('profile', () => {

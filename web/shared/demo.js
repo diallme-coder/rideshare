@@ -161,6 +161,12 @@
   R('GET', '/me', () => ({ user: me, wallet: { balance: wallet.balance }, permissions: ALL, referralCode: 'CGA1B2C3' }));
   R('PATCH', '/me', (b) => { Object.assign(me, b); return { user: me }; });
   R('GET', '/config', () => ({ currency: 'GNF', callCenter: { phone: '+224620000000', hours: '06:00-23:00' }, sms: { shortcode: '1414' }, paymentMethods: { orange_money: true, mtn_momo: true, cash: true, wallet: true } }));
+  R('GET', '/locate', (_b, q) => {
+    const pt = { lat: +q.get('lat'), lng: +q.get('lng') };
+    const near = PLACES.map((p) => ({ p, d: hav(pt, p) })).sort((a, b) => a.d - b.d)[0];
+    const en = q.get('lang') === 'en';
+    return { ...pt, address: near.d <= 350 ? near.p.name : `${en ? 'Near' : 'Près de'} ${near.p.name}`, landmark: near.p.name, landmarkDistanceM: Math.round(near.d), source: 'landmark' };
+  });
   R('GET', '/landmarks', (_b, q) => { const s = (q.get('q') || '').toLowerCase(); return { landmarks: PLACES.filter((p) => !s || p.name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(s.normalize('NFD').replace(/[̀-ͯ]/g, ''))).slice(0, 10).map((p) => ({ key: p.name, name: p.name, lat: p.lat, lng: p.lng })) }; });
   R('POST', '/quotes', (b) => ({ quotes: ['moto_taxi', 'ride_car', 'ride_comfort', 'tricycle'].map((s) => { const f = fare(s, b.pickup, b.dropoff); const disc = b.promoCode?.toUpperCase() === 'BIENVENUE' ? Math.min(20000, r500(f.total / 2)) : 0; return { service: s, total: f.total - disc, subtotal: f.total, discount: disc, distanceM: f.distanceM, durationS: f.durationS, etaPickupMin: s === 'moto_taxi' ? 2 : s === 'tricycle' ? 6 : 4 }; }) }));
   const reservations = [];

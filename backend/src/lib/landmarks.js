@@ -65,4 +65,28 @@ function matchLandmark(text) {
   return best ? best.landmark : null;
 }
 
-module.exports = { LANDMARKS, matchLandmark, normalize };
+/** Great-circle distance in metres. */
+function distanceM(a, b) {
+  const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+}
+
+/** Closest landmark to a point, with its distance. */
+function nearestLandmark(point) {
+  let best = null;
+  for (const lm of LANDMARKS) {
+    const d = distanceM(point, lm);
+    if (!best || d < best.distanceM) best = { landmark: lm, distanceM: Math.round(d) };
+  }
+  return best;
+}
+
+/** How people in Conakry describe a spot: the landmark itself when close, otherwise "near" it. */
+function describePoint(point, lang = 'fr') {
+  const n = nearestLandmark(point);
+  if (n.distanceM <= 350) return { address: n.landmark.name, landmark: n.landmark.name, distanceM: n.distanceM };
+  return { address: `${lang === 'en' ? 'Near' : 'Près de'} ${n.landmark.name}`, landmark: n.landmark.name, distanceM: n.distanceM };
+}
+
+module.exports = { LANDMARKS, matchLandmark, normalize, nearestLandmark, describePoint, distanceM };

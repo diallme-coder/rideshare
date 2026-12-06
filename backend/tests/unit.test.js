@@ -9,7 +9,7 @@ const { parseSms } = require('../src/services/sms/parser');
 const { normalizeGuineaPhone, guessMobileMoneyProvider, maskPhone } = require('../src/lib/phone');
 const { roundGnf, formatGnf } = require('../src/lib/money');
 const { haversineMeters, estimateRoute, inServiceArea, decodePolyline } = require('../src/lib/geo');
-const { matchLandmark } = require('../src/lib/landmarks');
+const { matchLandmark, describePoint, nearestLandmark } = require('../src/lib/landmarks');
 const { effectivePermissions, ROLE_PERMISSIONS, PERMISSIONS } = require('../src/rbac/permissions');
 const { t } = require('../src/i18n');
 
@@ -187,4 +187,15 @@ test('sms parser: reservation suffix', () => {
   assert.deepEqual(parseSms('TAXI Kipe A Kaloum apres demain 9h').schedule, { day: 'after_tomorrow', hour: 9, minute: 0 });
   assert.equal(parseSms('TAXI Kipe A Kaloum demain 25h').error, 'bad_time');
   assert.equal(parseSms('TAXI Kipe A Kaloum').schedule, undefined);
+});
+
+test('landmarks: a map pin is described by its nearest landmark', () => {
+  // On the Marché Madina centroid → the landmark itself
+  assert.deepEqual(describePoint({ lat: 9.5450, lng: -13.6660 }, 'fr'), { address: 'Marché Madina', landmark: 'Marché Madina', distanceM: 0 });
+  // ~1 km north-east of Kipé → "near" wording, in the customer's language
+  const far = describePoint({ lat: 9.6040, lng: -13.6480 }, 'en');
+  assert.ok(far.address.startsWith('Near '), far.address);
+  assert.ok(far.distanceM > 350);
+  assert.equal(describePoint({ lat: 9.6040, lng: -13.6480 }, 'fr').address, `Près de ${far.landmark}`);
+  assert.equal(nearestLandmark({ lat: 9.5769, lng: -13.6120 }).landmark.key, 'AEROPORT');
 });

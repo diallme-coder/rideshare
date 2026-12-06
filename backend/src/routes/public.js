@@ -4,10 +4,11 @@ const express = require('express');
 const config = require('../config');
 const db = require('../db');
 const { ah, notFound } = require('../lib/errors');
-const { LANDMARKS, matchLandmark, normalize } = require('../lib/landmarks');
+const { LANDMARKS, matchLandmark, normalize, describePoint } = require('../lib/landmarks');
 const { validate } = require('../middleware/common');
 const { optionalAuth } = require('../middleware/auth');
 const trips = require('../services/trips');
+const maps = require('../services/maps');
 const { z, point, service, uuid } = require('./schemas');
 
 const router = express.Router();
@@ -54,6 +55,24 @@ router.get('/landmarks', validate({ query: z.object({ q: z.string().max(80).opti
   const best = q ? matchLandmark(q) : null;
   res.json({ landmarks: list.slice(0, 15).map(({ key, name, lat, lng }) => ({ key, name, lat, lng })), best: best?.key || null });
 });
+
+// Address for a point chosen on the map (the pin): Google street address when a server key is set,
+// always with the nearest landmark, since that is how drivers find people in Conakry.
+router.get('/locate', validate({
+  query: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180), lang: z.enum(['fr', 'en']).optional() }),
+}), ah(async (req, res) => {
+  const { lat, lng } = req.query;
+  const lang = req.query.lang || (req.lang === 'en' ? 'en' : 'fr');
+  const near = describePoint({ lat, lng }, lang);
+  const street = await maps.reverseGeocode({ lat, lng });
+  res.json({
+    lat, lng,
+    address: street ? street.replace(/, Guin[ée]e?$/i, '').replace(/, Guinea$/i, '') : near.address,
+    landmark: near.landmark,
+    landmarkDistanceM: near.distanceM,
+    source: street ? 'google' : 'landmark',
+  });
+}));
 
 // Fare estimates for all ride types
 router.post('/quotes', optionalAuth, validate({

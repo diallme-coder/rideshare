@@ -64,6 +64,7 @@ English: TAXI Kipe TO Airport TOMORROW 7:15 · YES · NO · STATUS · CANCEL · 
 | `GET` | `/services` |  |  |
 | `GET` | `/zones` |  |  |
 | `GET` | `/landmarks` |  | Conakry landmark autocomplete (`?q=bambeto`) |
+| `GET` | `/locate?lat=&lng=&lang=` |  | Address for a point picked on the map: nearest landmark ("Près de Marché Madina"), or Google street address when `GOOGLE_MAPS_SERVER_KEY` is set |
 | `POST` | `/quotes` |  | Fare estimates for every ride product |
 | `GET` | `/merchants` |  | Browse merchants (`category`, `q`, `lat`, `lng`) |
 | `GET` | `/merchants/:id` |  |  |
