@@ -47,9 +47,14 @@ async function loadRides() {
   render();
 }
 
-searchForm.addEventListener('submit', event => {
+searchForm.addEventListener('submit', async event => {
   event.preventDefault();
-  render();
+  try {
+    await loadRides();
+  } catch {
+    count.textContent = '';
+    list.replaceChildren(element('p', 'empty', 'Impossible de charger les trajets. Réessayez.'));
+  }
 });
 
 rideForm.addEventListener('submit', async event => {
