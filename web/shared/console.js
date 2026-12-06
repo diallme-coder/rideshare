@@ -85,7 +85,7 @@
       app.innerHTML = `<div class="console">
         <aside class="sidebar"><div class="brand">${logo(30, true)}</div>
           ${nav.map((n) => n.section ? `<div class="section">${esc(n.section)}</div>` : allowed(n) ? `<a href="#/${n.id}" class="${n === current ? 'active' : ''}">${icons[n.icon] || ''}<span>${esc(n.label)}</span>${n.count ? `<span class="count" data-count="${n.id}"></span>` : ''}</a>` : '').join('')}
-          <div style="margin-top:auto;padding-top:16px" class="row">${avatar(u.fullName, 'sm')}<div class="grow small" style="color:#fff"><b>${esc(u.fullName)}</b><div class="tiny" style="color:#86A797">${esc(CG.roleName(u.role || ''))}</div></div>
+          <div style="margin-top:auto;padding-top:16px" class="row">${avatar(u.fullName, 'sm')}<div class="grow small" style="color:#fff"><b>${esc(u.fullName)}</b><div class="tiny" style="color:#86A797">${esc(u.jobTitle ? CG.jobTitleName(u.jobTitle) : CG.roleName(u.role || ''))}</div></div>
             <button class="icon-btn" id="logout" style="width:34px;height:34px;background:rgba(255,255,255,.08);color:#fff;box-shadow:none" title="${t('logout')}">${icons.logout}</button></div>
         </aside>
         <main class="main"><div class="main-head"><h1>${esc(current.label)}</h1><div class="row" id="head-actions">

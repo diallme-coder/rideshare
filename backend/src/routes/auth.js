@@ -36,7 +36,7 @@ async function issueTokens(user, req) {
 
 function publicUser(u) {
   return { id: u.id, phone: u.phone, fullName: u.full_name, email: u.email, role: u.role, language: u.language,
-    lowDataMode: u.low_data_mode, avatarUrl: u.avatar_url, rating: u.rating_avg, status: u.status };
+    lowDataMode: u.low_data_mode, avatarUrl: u.avatar_url, rating: u.rating_avg, status: u.status, jobTitle: u.job_title || null };
 }
 
 // POST /auth/otp/request — send a 6-digit login code by SMS

@@ -64,6 +64,16 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
     const roles = (await api('get', '/super/roles', sa)).body;
     assert.equal(roles.roleInfo.marketing_manager.access_en, 'Promotions & referrals');
     assert.ok(roles.staffRoles.includes('legal') && roles.staffRoles.includes('driver_manager'));
+    // Job titles map to a system role and add the job's extra permissions
+    r = await api('post', '/super/staff', sa).send({ fullName: 'Customer Success', phone: '620009931', email: 'csm@test.gn', password: 'a strong password here', jobTitle: 'customer_success_manager' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.staff.role, 'support_agent');
+    assert.equal(r.body.staff.job_title, 'Customer Success Manager');
+    const extra = (await db.many('SELECT permission_code FROM user_permission_overrides WHERE user_id=$1 AND granted', [r.body.staff.id])).map((x) => x.permission_code).sort();
+    assert.deepEqual(extra, ['disputes.resolve', 'payments.refund', 'users.manage']);
+    r = await api('patch', `/super/staff/${r.body.staff.id}`, sa).send({ jobTitle: 'Responsable VIP' });
+    assert.equal(r.body.staff.job_title, 'Responsable VIP');
+    assert.equal((await api('post', '/super/staff', sa).send({ fullName: 'No role', phone: '620009932', email: 'nr@test.gn', password: 'a strong password here', jobTitle: 'Stagiaire' })).status, 400);
   });
 
   await t.test('approvals: driver goes through documents → legal → final, with legal-team messages', async () => {

@@ -121,7 +121,7 @@
     admin: ALL.filter((p) => !['pricing.manage', 'zones.manage', 'settings.manage', 'roles.manage', 'audit.read', 'applications.legal_review', 'templates.manage'].includes(p)),
     super_admin: ALL,
   };
-  const staff = [['Kadija Sacko', 'super_admin'], ['Boubacar Fofana', 'admin'], ['Nènè Bangoura', 'support_agent'], ['Lansana Conté', 'call_center_agent'], ['Aminata Touré', 'call_center_agent'], ['Sekouba Kaba', 'finance', ['Mohamed Soumah', 'operations_manager'], ['Nènè Bah', 'marketing_manager'], ['Abdoulaye Kanté', 'driver_manager'], ['Fatoumata Bangoura', 'merchant_manager'], ['Aïcha Diallo', 'legal']]]
+  const staff = [['Kadija Sacko', 'super_admin'], ['Boubacar Fofana', 'admin'], ['Nènè Bangoura', 'support_agent'], ['Lansana Conté', 'call_center_agent'], ['Aminata Touré', 'call_center_agent'], ['Sekouba Kaba', 'finance'], ['Mohamed Soumah', 'operations_manager'], ['Nènè Bah', 'marketing_manager'], ['Abdoulaye Kanté', 'driver_manager'], ['Fatoumata Bangoura', 'merchant_manager'], ['Aïcha Diallo', 'legal']]
     .map(([n, r], i) => ({ id: 'st-' + i, full_name: n, role: r, email: n.toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '').replace(' ', '.') + '@conakrygo.gn', status: 'active', last_login_at: ago(i * 90 + 5), phone: '+22462000000' + i }));
   const pricing = Object.entries(RULES).map(([service, [base, km, minute, minimum, fee]], i) => ({ id: i + 1, service, zone_name: null, base_fare: base, per_km: km, per_minute: minute, minimum_fare: minimum, booking_fee: fee, cancellation_fee: 3000, commission_pct: service.startsWith('ride') ? 15 : 12, max_surge: 2, is_active: true }));
   const zones = [['KALOUM', 'Kaloum', 9.5092, -13.7122, 3500], ['DIXINN', 'Dixinn', 9.547, -13.675, 3500], ['MATAM', 'Matam', 9.533, -13.655, 3500], ['RATOMA', 'Ratoma', 9.59, -13.64, 6000], ['MATOTO', 'Matoto', 9.565, -13.615, 6000], ['DUBREKA', 'Dubréka', 9.791, -13.523, 8000], ['COYAH', 'Coyah', 9.7066, -13.387, 8000]]
@@ -442,8 +442,11 @@
   });
   R('PUT', '/super/roles/:role/permissions', (b, _q, p) => { matrix[p.role] = b.permissions; return { role: p.role, permissions: b.permissions }; });
   R('GET', '/super/staff', () => ({ staff }));
-  R('POST', '/super/staff', (b) => { const s = { id: id(), full_name: b.fullName, role: b.role, email: b.email, phone: b.phone, status: 'active' }; staff.push(s); return { staff: s }; });
-  R('PATCH', '/super/staff/:id', (b, _q, p) => { const s = staff.find((x) => x.id === p.id); Object.assign(s, b); return { staff: s }; });
+  const demoTitles = { 'Abdoulaye Kanté': 'Driver Success Manager', 'Fatoumata Bangoura': 'Merchant Partnership Manager', 'Nènè Bangoura': 'Customer Success Manager' };
+  staff.forEach((s) => { s.job_title = demoTitles[s.full_name] || null; });
+  R('POST', '/super/staff', (b) => { const j = CG.JOB_TITLES[b.jobTitle]; const s = { id: id(), full_name: b.fullName, role: b.role || j?.role, email: b.email, phone: b.phone, status: 'pending', job_title: j ? j.en : b.jobTitle || null }; staff.push(s); return { staff: s, application: { reference: 'EQU-' + code('').slice(-6), status: 'in_review' } }; });
+  R('PATCH', '/super/staff/:id', (b, _q, p) => { const s = staff.find((x) => x.id === p.id); const { jobTitle, ...rest } = b; Object.assign(s, rest);
+    if (jobTitle !== undefined) s.job_title = jobTitle ? (CG.JOB_TITLES[jobTitle]?.en || jobTitle) : null; return { staff: s }; });
   R('GET', '/super/pricing', () => ({ rules: pricing }));
   R('PUT', '/super/pricing', (b) => { const r = pricing.find((x) => x.service === b.service); Object.assign(r, { base_fare: b.baseFare, per_km: b.perKm, per_minute: b.perMinute, minimum_fare: b.minimumFare, commission_pct: b.commissionPct, max_surge: b.maxSurge }); return { rule: r }; });
   R('GET', '/super/zones', () => ({ zones }));

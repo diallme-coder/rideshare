@@ -98,6 +98,33 @@ const ROLE_PERMISSIONS = {
 const STAFF_ROLES = Object.keys(ROLE_INFO).filter((r) => ROLE_INFO[r].kind === 'staff');
 
 /**
+ * Job titles of the organisation, each mapped to a system role, plus the extra permissions that job
+ * needs (granted to the person as overrides when the title is chosen). Free-text titles are allowed too.
+ */
+const JOB_TITLES = {
+  // Growth stage
+  driver_success_manager: { fr: 'Responsable succès chauffeurs', en: 'Driver Success Manager', role: 'driver_manager', extra: ['analytics.read'],
+    duties_fr: 'Recrutement, formation, suivi des performances et fidélisation des meilleurs chauffeurs',
+    duties_en: 'Recruiting, training, monitoring performance and retaining top drivers' },
+  merchant_partnership_manager: { fr: 'Responsable partenariats marchands', en: 'Merchant Partnership Manager', role: 'merchant_manager', extra: ['analytics.read'],
+    duties_fr: 'Restaurants, épiceries, pharmacies, partenaires de livraison', duties_en: 'Restaurants, grocery stores, pharmacies, courier partners' },
+  customer_success_manager: { fr: 'Responsable succès clients', en: 'Customer Success Manager', role: 'support_agent', extra: ['disputes.resolve', 'payments.refund', 'users.manage'],
+    duties_fr: 'Clients VIP, réclamations, remboursements, fidélisation', duties_en: 'VIP customers, complaints, refunds, customer retention' },
+  // Large operation (300+ drivers)
+  fleet_manager: { fr: 'Responsable de flotte', en: 'Fleet Manager', role: 'driver_manager', extra: [],
+    duties_fr: 'Véhicules des chauffeurs, inspections, suivi des assurances, partenariats garages',
+    duties_en: 'Driver vehicles, vehicle inspections, insurance tracking, partnerships with garages' },
+  fraud_safety_officer: { fr: 'Responsable fraude et sécurité', en: 'Fraud & Safety Officer', role: 'operations_manager', extra: ['users.manage', 'audit.read'],
+    duties_fr: 'Fausses réservations, fautes de chauffeurs, abus de clients, incidents de sécurité',
+    duties_en: 'Fake bookings, driver misconduct, customer abuse, safety incidents' },
+  hr_manager: { fr: 'Responsable RH', en: 'HR Manager', role: 'support_agent', extra: [],
+    duties_fr: 'Recrutement, paie, dossiers du personnel, formation (les comptes équipe restent gérés par le Super Admin)',
+    duties_en: 'Hiring, payroll, employee records, staff training (team accounts stay with the Super Admin)' },
+  business_development_manager: { fr: 'Responsable développement commercial', en: 'Business Development Manager', role: 'marketing_manager', extra: ['merchants.read'],
+    duties_fr: 'Clients entreprises, partenariats aéroport, hôtels, contrats publics', duties_en: 'Corporate clients, airport partnerships, hotels, government contracts' },
+};
+
+/**
  * Additions to the defaults of roles that already existed, applied once per database (scripts/seed.js),
  * so super-admin edits made since are kept.
  */
@@ -120,4 +147,4 @@ function hasPermission(perms, code) {
   return perms instanceof Set ? perms.has(code) : Array.isArray(perms) && perms.includes(code);
 }
 
-module.exports = { PERMISSIONS, ROLE_PERMISSIONS, ROLE_INFO, STAFF_ROLES, DEFAULT_GRANT_UPDATES, effectivePermissions, hasPermission };
+module.exports = { PERMISSIONS, ROLE_PERMISSIONS, ROLE_INFO, STAFF_ROLES, JOB_TITLES, DEFAULT_GRANT_UPDATES, effectivePermissions, hasPermission };

@@ -38,6 +38,8 @@
     const r = await api('GET', '/super/staff');
     const tb = table(r.staff, [
       { label: L('Membre', 'Member'), render: (s) => `<div class="row">${avatar(s.full_name, 'sm')}<div><b>${esc(s.full_name)}</b><div class="tiny muted">${esc(s.email || '')}</div></div></div>` },
+      { label: L('Poste', 'Job title'), render: (s) => `<b class="small">${esc(s.job_title ? CG.jobTitleName(s.job_title) : CG.roleName(s.role))}</b>
+        <div><button class="btn xs ghost" data-title="${s.id}" style="padding:2px 6px">${L('Modifier', 'Edit')}</button></div>` },
       { label: L('Rôle', 'Role'), render: (s) => `<select class="input" data-role="${s.id}" style="padding:6px 10px;width:auto">${CG.STAFF_ROLES.map((x) => `<option value="${x}" ${x === s.role ? 'selected' : ''}>${esc(ROLE_LABEL[x])}</option>`).join('')}</select>` },
       { label: L('Niveau d\'accès', 'Access level'), render: (s) => `<span class="small muted">${esc(CG.roleAccess(s.role))}</span>` },
       { label: L('Dernière connexion', 'Last login'), render: (s) => s.last_login_at ? `${CG.date(s.last_login_at)} ${CG.time(s.last_login_at)}` : '—' },
@@ -46,6 +48,25 @@
         : `<button class="btn xs outline" data-toggle="${s.id}" data-st="${s.status}">${s.status === 'active' ? L('Suspendre', 'Suspend') : L('Réactiver', 'Reactivate')}</button>`) },
     ]);
     el.innerHTML = `<div class="row between" style="margin-bottom:12px"><p class="muted">${L('Comptes du personnel (connexion par mot de passe, 12 caractères minimum).', 'Staff accounts (password sign-in, 12+ characters).')}</p><button class="btn sm" id="add">${icons.plus.replace('<svg', '<svg style="width:16px;height:16px"')} ${L('Ajouter', 'Add')}</button></div>${tb.html}`;
+    $$('[data-title]', el).forEach((b) => b.addEventListener('click', () => {
+      const member = r.staff.find((x) => x.id === b.dataset.title);
+      modal(`<h2>${L('Poste', 'Job title')}</h2><p class="small muted">${esc(member.full_name)} · ${L('rôle', 'role')} ${esc(CG.roleName(member.role))}</p>
+        <div class="col" style="margin-top:12px"><select class="input" id="jt"><option value="">${L('— Même que le rôle —', '— Same as the role —')}</option>
+          ${Object.entries(CG.JOB_TITLES).map(([k, j]) => `<option value="${k}" ${member.job_title === j.en ? 'selected' : ''}>${esc(en() ? j.en : j.fr)}</option>`).join('')}
+          <option value="__other">${L('Autre…', 'Other…')}</option></select>
+          <input class="input hidden" id="jto" maxlength="80" placeholder="${L('Intitulé du poste', 'Job title')}">
+          <p class="tiny muted">${L('Le poste est un intitulé : l\'accès vient du rôle. Changer de poste ne change ni le rôle ni les permissions.', 'The job title is a label: access comes from the role. Changing it does not change the role or permissions.')}</p>
+          <button class="btn" id="ok">${CG.t('save')}</button></div>`, {
+        onMount: (m, close) => {
+          $('#jt', m).addEventListener('change', () => $('#jto', m).classList.toggle('hidden', $('#jt', m).value !== '__other'));
+          $('#ok', m).addEventListener('click', async () => {
+            const v = $('#jt', m).value;
+            const jobTitle = v === '__other' ? $('#jto', m).value.trim() : v || null;
+            try { await api('PATCH', `/super/staff/${member.id}`, { jobTitle }); close(); staff(el); } catch (err) { toast(err.message); }
+          });
+        },
+      });
+    }));
     $$('[data-role]', el).forEach((s) => s.addEventListener('change', async () => { try { await api('PATCH', `/super/staff/${s.dataset.role}`, { role: s.value }); toast('✓'); } catch (err) { toast(err.message); } }));
     $$('[data-toggle]', el).forEach((b) => b.addEventListener('click', async () => {
       let reason;
@@ -57,16 +78,36 @@
     }));
     $('#add', el).addEventListener('click', () => modal(`<h2>${L('Nouveau membre', 'New staff member')}</h2><div class="col" style="margin-top:12px">
       <input class="input" id="n" placeholder="${L('Nom complet', 'Full name')}"><input class="input" id="e" type="email" placeholder="email@conakrygo.gn"><input class="input" id="p" placeholder="${L('Téléphone', 'Phone')}">
+      <label class="small bold" style="margin-top:4px">${L('Poste', 'Job title')}</label>
+      <select class="input" id="jt"><option value="">${L('— Même que le rôle —', '— Same as the role —')}</option>
+        <optgroup label="${L('Croissance', 'Growth')}">${['driver_success_manager', 'merchant_partnership_manager', 'customer_success_manager'].map((k) => `<option value="${k}">${esc(en() ? CG.JOB_TITLES[k].en : CG.JOB_TITLES[k].fr)}</option>`).join('')}</optgroup>
+        <optgroup label="${L('Grande opération (300+ chauffeurs)', 'Large operation (300+ drivers)')}">${['fleet_manager', 'fraud_safety_officer', 'hr_manager', 'business_development_manager'].map((k) => `<option value="${k}">${esc(en() ? CG.JOB_TITLES[k].en : CG.JOB_TITLES[k].fr)}</option>`).join('')}</optgroup>
+        <option value="__other">${L('Autre…', 'Other…')}</option></select>
+      <input class="input hidden" id="jto" maxlength="80" placeholder="${L('Intitulé du poste', 'Job title')}">
+      <div class="tiny muted" id="duties"></div>
+      <label class="small bold" style="margin-top:4px">${L('Rôle dans le système (accès)', 'System role (access)')}</label>
       <select class="input" id="r">${CG.STAFF_ROLES.filter((x) => x !== 'super_admin').map((x) => `<option value="${x}">${esc(ROLE_LABEL[x])} — ${esc(CG.roleAccess(x))}</option>`).join('')}</select>
+      <div class="tiny muted" id="extra"></div>
       <p class="tiny muted">${L('Le nouveau membre passe par les étapes d\'approbation de l\'équipe (contrat, validation par la direction) avant de pouvoir se connecter.', 'The new member goes through the staff approval steps (contract, management approval) before they can sign in.')}</p>
       <input class="input" id="pw" type="password" placeholder="${L('Mot de passe temporaire (12+)', 'Temporary password (12+)')}"><button class="btn" id="save">${L('Créer', 'Create')}</button></div>`, {
-      onMount: (m, close) => $('#save', m).addEventListener('click', async () => {
+      onMount: (m, close) => {
+        $('#jt', m).addEventListener('change', () => {
+          const k = $('#jt', m).value, j = CG.JOB_TITLES[k];
+          $('#jto', m).classList.toggle('hidden', k !== '__other');
+          $('#duties', m).textContent = j ? (en() ? j.duties_en : j.duties_fr) : '';
+          if (j) $('#r', m).value = j.role;
+          $('#extra', m).textContent = j && j.extra.length ? `${L('Permissions ajoutées pour ce poste', 'Extra permissions for this job')} : ${j.extra.join(', ')}` : '';
+        });
+        $('#save', m).addEventListener('click', async () => {
+        const k = $('#jt', m).value;
+        const jobTitle = k === '__other' ? $('#jto', m).value.trim() || undefined : k || undefined;
         try {
-          const res = await api('POST', '/super/staff', { fullName: $('#n', m).value, email: $('#e', m).value, phone: $('#p', m).value, role: $('#r', m).value, password: $('#pw', m).value });
+          const res = await api('POST', '/super/staff', { fullName: $('#n', m).value, email: $('#e', m).value, phone: $('#p', m).value, role: $('#r', m).value, password: $('#pw', m).value, jobTitle });
           toast(res.application?.status === 'approved' ? L('Compte actif', 'Account active') : `${L('Dossier créé', 'File created')} ${res.application?.reference || ''}`);
           close(); staff(el);
         } catch (err) { toast(err.message); }
-      }),
+        });
+      },
     }));
   }
 

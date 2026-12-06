@@ -8,7 +8,7 @@ const cache = require('../lib/cache');
 const { ah, AppError, notFound } = require('../lib/errors');
 const { validate, audit } = require('../middleware/common');
 const { authenticate, requirePermission, invalidatePrincipal } = require('../middleware/auth');
-const { PERMISSIONS, ROLE_PERMISSIONS, ROLE_INFO, STAFF_ROLES } = require('../rbac/permissions');
+const { PERMISSIONS, ROLE_PERMISSIONS, ROLE_INFO, STAFF_ROLES, JOB_TITLES } = require('../rbac/permissions');
 const approvals = require('../services/approvals');
 const { normalizeGuineaPhone } = require('../lib/phone');
 const { z, idParam, service } = require('./schemas');
@@ -25,7 +25,7 @@ router.get('/roles', requirePermission('roles.manage'), ah(async (_req, res) => 
     const fromDb = rows.filter((x) => x.role === r).map((x) => x.permission_code);
     return [r, fromDb.length ? fromDb : ROLE_PERMISSIONS[r]];
   }));
-  res.json({ permissions: PERMISSIONS, roles: ROLES, roleInfo: ROLE_INFO, staffRoles: STAFF_ROLES, matrix });
+  res.json({ permissions: PERMISSIONS, roles: ROLES, roleInfo: ROLE_INFO, staffRoles: STAFF_ROLES, jobTitles: JOB_TITLES, matrix });
 }));
 
 router.put('/roles/:role/permissions', requirePermission('roles.manage'), validate({
@@ -62,7 +62,7 @@ router.put('/users/:id/overrides', requirePermission('roles.manage'), validate({
 // ---------- Staff accounts ----------
 router.get('/staff', requirePermission('roles.manage'), ah(async (_req, res) => {
   res.json({ staff: await db.many(
-    `SELECT u.id, u.full_name, u.phone, u.email, u.role, u.status, u.last_login_at,
+    `SELECT u.id, u.full_name, u.phone, u.email, u.role, u.status, u.last_login_at, u.job_title,
             coalesce((SELECT json_agg(json_build_object('permission', o.permission_code, 'granted', o.granted)) FROM user_permission_overrides o WHERE o.user_id=u.id), '[]') AS overrides
        FROM users u WHERE u.role = ANY($1::user_role[]) AND u.deleted_at IS NULL ORDER BY u.role, u.full_name`, [STAFF_ROLES]) });
 }));
@@ -70,16 +70,25 @@ router.get('/staff', requirePermission('roles.manage'), ah(async (_req, res) => 
 router.post('/staff', requirePermission('roles.manage'), validate({
   body: z.object({
     fullName: z.string().min(2).max(80), phone: z.string().min(8).max(20), email: z.string().email(),
-    role: z.enum(STAFF_ROLES), password: z.string().min(12).max(200),
-  }),
+    role: z.enum(STAFF_ROLES).optional(), password: z.string().min(12).max(200),
+    jobTitle: z.string().trim().min(2).max(80).optional(), // a JOB_TITLES key, or any title
+  }).refine((b) => b.role || JOB_TITLES[b.jobTitle], 'role or a known jobTitle is required'),
 }), ah(async (req, res) => {
   const phone = normalizeGuineaPhone(req.body.phone) || req.body.phone;
   const hash = await bcrypt.hash(req.body.password, 12);
+  const preset = JOB_TITLES[req.body.jobTitle];
+  const role = req.body.role || preset.role;
+  if (role === 'super_admin') throw new AppError(400, 'NOT_ALLOWED', 'Super admins are not created from this form');
   // New staff start 'pending' and go through the staff approval steps (contract, management approval)
   const u = await db.one(
-    `INSERT INTO users (phone, email, full_name, role, password_hash, status) VALUES ($1,$2,$3,$4,$5,'pending')
-     RETURNING id, full_name, phone, email, role, status`, [phone, req.body.email, req.body.fullName, req.body.role, hash]);
-  await audit(req, 'staff.create', 'user', u.id, null, { role: u.role });
+    `INSERT INTO users (phone, email, full_name, role, password_hash, status, job_title) VALUES ($1,$2,$3,$4,$5,'pending',$6)
+     RETURNING id, full_name, phone, email, role, status, job_title`,
+    [phone, req.body.email, req.body.fullName, role, hash, preset ? preset.en : (req.body.jobTitle || null)]);
+  // The job's extra permissions (e.g. refunds for Customer Success) as per-person grants
+  for (const perm of preset?.extra || []) {
+    await db.query(`INSERT INTO user_permission_overrides (user_id, permission_code, granted, granted_by) VALUES ($1,$2,true,$3) ON CONFLICT DO NOTHING`, [u.id, perm, req.user.id]);
+  }
+  await audit(req, 'staff.create', 'user', u.id, null, { role: u.role, jobTitle: u.job_title, extra: preset?.extra || [] });
   const application = await approvals.submit({ accountType: 'staff', userId: u.id, createdBy: req.user.id });
   const fresh = await db.one('SELECT id, full_name, phone, email, role, status FROM users WHERE id=$1', [u.id]);
   res.status(201).json({ staff: fresh, application: { id: application.id, reference: application.reference, status: application.status } });
@@ -87,7 +96,10 @@ router.post('/staff', requirePermission('roles.manage'), validate({
 
 router.patch('/staff/:id', requirePermission('roles.manage'), validate({
   params: idParam,
-  body: z.object({ role: z.enum(STAFF_ROLES).optional(), status: z.enum(['active', 'suspended']).optional(), password: z.string().min(12).max(200).optional(), reason: z.string().trim().max(300).optional() }),
+  body: z.object({
+    role: z.enum(STAFF_ROLES).optional(), status: z.enum(['active', 'suspended']).optional(), password: z.string().min(12).max(200).optional(),
+    reason: z.string().trim().max(300).optional(), jobTitle: z.string().trim().min(2).max(80).nullable().optional(),
+  }),
 }), ah(async (req, res) => {
   const before = await db.one('SELECT status FROM users WHERE id=$1', [req.params.id]);
   if (req.body.status === 'suspended' && (req.body.reason || '').length < 3) throw new AppError(400, 'REASON_REQUIRED', 'A reason is required (it is sent to the person)');
@@ -97,9 +109,11 @@ router.patch('/staff/:id', requirePermission('roles.manage'), validate({
   }
   const hash = req.body.password ? await bcrypt.hash(req.body.password, 12) : null;
   const u = await db.one(
-    `UPDATE users SET role=coalesce($2,role), status=coalesce($3,status), password_hash=coalesce($4,password_hash)
-      WHERE id=$1 AND role = ANY($5::user_role[]) RETURNING id, full_name, role, status`,
-    [req.params.id, req.body.role, req.body.status, hash, STAFF_ROLES]);
+    `UPDATE users SET role=coalesce($2,role), status=coalesce($3,status), password_hash=coalesce($4,password_hash),
+            job_title=CASE WHEN $6 THEN $7 ELSE job_title END
+      WHERE id=$1 AND role = ANY($5::user_role[]) RETURNING id, full_name, role, status, job_title`,
+    [req.params.id, req.body.role, req.body.status, hash, STAFF_ROLES, req.body.jobTitle !== undefined,
+      req.body.jobTitle ? (JOB_TITLES[req.body.jobTitle]?.en || req.body.jobTitle) : null]);
   if (!u) throw notFound('staff');
   invalidatePrincipal(u.id);
   if (req.body.status === 'suspended') await db.query('UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [u.id]);

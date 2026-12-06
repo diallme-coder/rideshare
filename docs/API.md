@@ -325,3 +325,19 @@ Super admins can still tick or untick any permission per role (Super Admin → R
 | `PUT` | `/admin/commissions/services/:service` | `commissions.manage` | `{ commissionPct, zoneId }` |
 | `PATCH` | `/admin/merchants/:id` | `merchants.approve` (status) / `commissions.manage` (commission) | |
 | `GET` | `/admin/referrals?from=&to=` | `referrals.read` | Totals, top referrers, latest referred sign-ups |
+
+#### Job titles
+
+A staff member can have a job title on top of their system role. Known titles set the role and add the job's extra permissions (as per-person grants); any other title is a free label.
+
+| Job title | System role | Extra permissions | Duties |
+|---|---|---|---|
+| Driver Success Manager | Driver Manager | `analytics.read` | Recruiting, training, monitoring performance, retaining top drivers |
+| Merchant Partnership Manager | Merchant Manager | `analytics.read` | Restaurants, grocery stores, pharmacies, courier partners |
+| Customer Success Manager | Customer Support | `disputes.resolve`, `payments.refund`, `users.manage` | VIP customers, complaints, refunds, retention |
+| Fleet Manager | Driver Manager | — | Driver vehicles, inspections, insurance tracking, garages |
+| Fraud & Safety Officer | Operations Manager | `users.manage`, `audit.read` | Fake bookings, misconduct, customer abuse, safety incidents |
+| HR Manager | Customer Support | — | Hiring, payroll, employee records, training (team accounts stay with the Super Admin) |
+| Business Development Manager | Marketing Manager | `merchants.read` | Corporate clients, airport, hotels, government contracts |
+
+`POST /super/staff` accepts `jobTitle` (a key above, or any text) and then `role` becomes optional for known titles; `PATCH /super/staff/:id` changes it.
