@@ -157,9 +157,11 @@
       ${x.trip ? `<div class="card flat small"><b>${esc(x.trip.code)}</b> · ${SERVICE[x.trip.service]} · ${esc(x.trip.pickup_address)} → ${esc(x.trip.dropoff_address)} · <b>${money(x.trip.final_fare || x.trip.estimated_fare)}</b></div>` : ''}
       ${x.payments.map((p) => `<div class="row small" style="margin-top:8px">${payChip(p.method)} <b class="num">${money(p.amount)}</b> ${badge(p.status)}</div>`).join('')}
       <h3 style="margin-top:16px">${L('Échanges', 'Conversation')}</h3>
-      <div class="col" style="gap:8px;margin-top:8px">${x.messages.map((m) => `<div style="padding:10px 12px;border-radius:12px;background:${m.is_internal ? '#FEF7E6' : '#F1F4F2'}"><div class="tiny muted">${esc(m.author)} · ${m.is_internal ? L('note interne', 'internal note') : esc(m.author_role)} · ${CG.time(m.created_at)}</div>${esc(m.body)}</div>`).join('') || `<div class="muted small">—</div>`}</div>
-      <textarea class="input" id="msg" rows="3" style="margin-top:10px" placeholder="${L('Répondre au client…', 'Reply…')}"></textarea>
-      <div class="row" style="gap:8px;margin-top:8px"><label class="row small"><input type="checkbox" id="internal"> ${L('Note interne', 'Internal note')}</label><span class="grow"></span>
+      <div class="col" style="gap:8px;margin-top:8px">${x.messages.map((m) => `<div style="padding:10px 12px;border-radius:12px;background:${m.is_internal ? '#FEF7E6' : '#F1F4F2'}"><div class="tiny muted">${esc(m.author)} · ${m.is_internal ? L('note interne', 'internal note') : esc(m.author_role) + (m.audience && m.audience !== 'all' ? ' · ' + (m.audience === 'opener' ? L('vu par le client', 'seen by customer') : L('vu par le chauffeur / marchand', 'seen by driver / merchant')) : '')} · ${CG.time(m.created_at)}</div>${esc(m.body)}</div>`).join('') || `<div class="muted small">—</div>`}</div>
+      <textarea class="input" id="msg" rows="3" style="margin-top:10px" placeholder="${L('Votre réponse…', 'Your reply…')}"></textarea>
+      <div class="row wrap" style="gap:8px;margin-top:8px"><span class="small muted">${L('Visible par', 'Visible to')} :</span>
+        <div class="seg" id="aud"><button class="active" data-a="opener">${L('Client', 'Customer')}</button><button data-a="involved">${L('Chauffeur / marchand', 'Driver / merchant')}</button><button data-a="all">${L('Les deux', 'Both')}</button></div>
+        <label class="row small"><input type="checkbox" id="internal"> ${L('Note interne', 'Internal note')}</label><span class="grow"></span>
         ${d.assigned_name ? '' : `<button class="btn sm outline" id="assign">${L('Me l\'assigner', 'Assign to me')}</button>`}<button class="btn sm" id="send">${L('Envoyer', 'Send')}</button></div>
       ${['resolved', 'rejected'].includes(d.status) ? `<div class="card flat" style="margin-top:14px"><b>${L('Résolution', 'Resolution')}</b><p class="small">${esc(d.resolution || '')}</p></div>` : `
       <div class="card flat" style="margin-top:14px"><b>${L('Clôturer', 'Close')}</b>
@@ -168,7 +170,9 @@
         <div class="row" style="gap:8px;margin-top:8px"><button class="btn sm grow" id="resolve">${L('Résoudre', 'Resolve')}</button><button class="btn sm outline" id="reject">${L('Rejeter', 'Reject')}</button></div></div>`}`;
     const det = $('#detail', el);
     $('#assign', det)?.addEventListener('click', async () => { await api('POST', `/admin/disputes/${id}/assign`, {}); disputes(el, id); });
-    $('#send', det).addEventListener('click', async () => { await api('POST', `/admin/disputes/${id}/messages`, { body: $('#msg', det).value, internal: $('#internal', det).checked }); disputes(el, id); });
+    let audience = 'opener';
+    $$('#aud button', det).forEach((b) => b.addEventListener('click', () => { audience = b.dataset.a; $$('#aud button', det).forEach((x) => x.classList.toggle('active', x === b)); }));
+    $('#send', det).addEventListener('click', async () => { await api('POST', `/admin/disputes/${id}/messages`, { body: $('#msg', det).value, internal: $('#internal', det).checked, audience }); disputes(el, id); });
     const close = async (outcome) => { try { await api('POST', `/admin/disputes/${id}/resolve`, { outcome, resolution: $('#res', det).value || (outcome === 'resolved' ? 'Résolu' : 'Rejeté'), refundAmount: +($('#refund', det).value || 0), suspendDriver: $('#susp', det).checked }); toast('✓'); disputes(el, id); } catch (err) { toast(err.message); } };
     $('#resolve', det)?.addEventListener('click', () => close('resolved'));
     $('#reject', det)?.addEventListener('click', () => close('rejected'));

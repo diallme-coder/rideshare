@@ -26,14 +26,28 @@
           <div class="row between small"><span class="muted">${esc(o.customer_name)}</span><b class="num">${money(o.subtotal)}</b></div>
           <div class="row between" style="margin-top:6px">${payChip(o.payment_method)}${badge(o.status)}</div>
           ${o.rider_name ? `<div class="tiny muted" style="margin-top:6px">🛵 ${esc(o.rider_name)}</div>` : ''}
+          ${o.complaints ? `<button class="btn xs ${o.open_complaints ? '' : 'outline'} block" data-complaints="${o.id}" style="margin-top:8px;${o.open_complaints ? 'background:#B8761A' : ''}">⚑ ${o.open_complaints ? (en() ? `Complaint to answer (${o.open_complaints})` : `Réclamation à traiter (${o.open_complaints})`) : (en() ? 'Complaints' : 'Réclamations')}</button>` : ''}
           ${(next[o.status] || []).length ? `<div class="row" style="gap:6px;margin-top:10px">${next[o.status].map(([s, l, c]) => `<button class="btn xs ${c} grow" data-id="${o.id}" data-s="${s}">${l}</button>`).join('')}</div>` : ''}
         </div>`).join('') || `<div class="tiny muted center" style="padding:20px">—</div>`}</div>`; }).join('')}</div>`;
     $('#open', el).addEventListener('change', async (e) => { await api('PATCH', '/merchant/me', { isOpen: e.target.checked }); orders(el); });
+    $$('[data-complaints]', el).forEach((b) => b.addEventListener('click', () => orderComplaints(b.dataset.complaints, () => orders(el))));
     $$('[data-s]', el).forEach((b) => b.addEventListener('click', async () => {
       try { await api('POST', `/merchant/orders/${b.dataset.id}/status`, { status: b.dataset.s }); toast('✓'); orders(el); } catch (err) { toast(err.message); }
     }));
     clearInterval(poll);
     poll = setInterval(() => { if (location.hash.startsWith('#/orders') || location.hash === '') orders(el); else clearInterval(poll); }, 20000);
+  }
+
+  // Order details with the customer complaints attached; the merchant gives their side to support
+  async function orderComplaints(id, refresh) {
+    const r = await api('GET', '/merchant/orders/' + id);
+    modal(`<div class="row between"><h2>${en() ? 'Order' : 'Commande'} ${esc(r.order.code)}</h2>${badge(r.order.status)}</div>
+      <div class="small muted" style="margin-top:4px">${esc(r.order.customer_name)} · ${CG.date(r.order.created_at)} ${CG.time(r.order.created_at)}${r.order.rider_name ? ' · 🛵 ' + esc(r.order.rider_name) : ''}</div>
+      <div class="small" style="margin-top:10px">${r.items.map((i) => `${i.quantity}× ${esc(i.name)}`).join('<br>')}</div>
+      <div id="cmp">${CG.complaintsBlock(r.complaints)}</div>
+      <div class="row" style="margin-top:14px"><span class="grow"></span><button class="btn ghost" data-close>${en() ? 'Close' : 'Fermer'}</button></div>`, {
+      onMount: (m, close) => CG.bindComplaints($('#cmp', m), () => { close(); orderComplaints(id, refresh); refresh?.(); }),
+    });
   }
 
   async function menu(el) {

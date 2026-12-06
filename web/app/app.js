@@ -569,7 +569,7 @@
     });
   }
 
-  function disputeModal(trip) {
+  function disputeModal(trip, onSent) {
     modal(`<h2>${t('report_issue')}</h2>
       <div class="col" style="gap:8px;margin-top:12px" id="cats">${[['overcharge', 'Prix incorrect', 'Wrong fare'], ['lost_item', 'Objet perdu', 'Lost item'], ['driver_behavior', 'Comportement du chauffeur', 'Driver behaviour'], ['safety', 'Sécurité', 'Safety'], ['payment_issue', 'Problème de paiement', 'Payment problem']]
       .map(([k, fr, en], i) => `<label class="pay-opt ${i === 0 ? 'active' : ''}"><input type="radio" name="cat" value="${k}" ${i === 0 ? 'checked' : ''} style="accent-color:var(--green-500)"> <b>${state.lang === 'en' ? en : fr}</b></label>`).join('')}</div>
@@ -580,7 +580,7 @@
         $('#send', m).addEventListener('click', async () => {
           try {
             const r = await api('POST', '/disputes', { tripId: trip.id, category: $('input[name=cat]:checked', m).value, description: $('#desc', m).value || '—————————' });
-            close(); toast(`${state.lang === 'en' ? 'Ticket' : 'Ticket'} ${r.dispute.code} ✓`);
+            close(); toast(`${state.lang === 'en' ? 'Ticket' : 'Ticket'} ${r.dispute.code} ✓`); onSent?.();
           } catch (err) { toast(err.message); }
         });
       },
@@ -694,9 +694,29 @@
         <div class="row between" style="margin-top:10px"><span class="small muted">${esc(r.code)} · PIN <b>${esc(r.safety_pin || '')}</b></span><button class="btn xs outline" data-cancel="${r.id}">${t('cancel')}</button></div></div>`).join('')
       : `<div class="card flat center small muted">${state.lang === 'en' ? 'No reservations. Book a ride from tomorrow up to 7 days ahead.' : 'Aucune réservation. Réservez de demain jusqu\'à 7 jours à l\'avance.'}</div>`;
     $$('[data-cancel]', el).forEach((b) => b.addEventListener('click', async () => { if (!confirm(state.lang === 'en' ? 'Cancel this reservation?' : 'Annuler cette réservation ?')) return; await api('POST', `/trips/${b.dataset.cancel}/cancel`, { reason: 'reservation_cancelled' }); toast('✓'); render(); }));
-    $('#list', el).innerHTML = hist.trips.length ? hist.trips.map((x) => `<div class="list-item"><div style="width:40px">${serviceArt[x.service] || ''}</div>
+    $('#list', el).innerHTML = hist.trips.length ? hist.trips.map((x) => `<div class="list-item" style="cursor:pointer" data-trip="${x.id}"><div style="width:40px">${serviceArt[x.service] || ''}</div>
       <div class="grow"><b>${esc(x.dropoff_address)}</b><div class="small muted">${CG.date(x.requested_at)} · ${CG.time(x.requested_at)} · ${esc(x.code)}</div></div>
       <div style="text-align:right"><b class="num">${money(x.final_fare || x.estimated_fare)}</b><div>${x.status === 'completed' ? '<span class="badge">✓</span>' : '<span class="badge gray">' + (state.lang === 'en' ? 'Cancelled' : 'Annulée') + '</span>'}</div></div></div>`).join('') : `<div class="empty">${t('no_trips')}</div>`;
+    $$('[data-trip]', el).forEach((it) => it.addEventListener('click', () => go('/tripinfo/' + it.dataset.trip)));
+  });
+
+  // ------------------------------------------------------------------ past trip: details and complaints (status, support replies)
+  route('tripinfo', async (id) => {
+    const el = screen(`${topbar(state.lang === 'en' ? 'Trip details' : 'Détail de la course', 'activity')}<div class="screen-pad" id="c"><div class="empty">…</div></div>`);
+    bindBack(el);
+    const load = async () => {
+      const r = await api('GET', '/trips/' + id);
+      const x = r.trip;
+      $('#c', el).innerHTML = `<div class="card"><div class="row between"><b>${esc(label(x.service))}</b><span class="tiny muted">${esc(x.code)}</span></div>
+          <div class="row" style="margin-top:10px;align-items:stretch"><div class="route-dots"><span class="a"></span><span class="l"></span><span class="b"></span></div>
+            <div class="grow col" style="gap:10px"><div class="small">${esc(x.pickup_address)}</div><div class="small">${esc(x.dropoff_address)}</div></div></div>
+          <div class="row between" style="margin-top:12px"><span class="small muted">${CG.date(x.requested_at)} ${CG.time(x.requested_at)}${x.driver_name ? ' · ' + esc(x.driver_name) : ''}</span><b class="num">${money(x.final_fare || x.estimated_fare)}</b></div></div>
+        ${CG.complaintsBlock(r.complaints)}
+        ${x.status === 'completed' ? `<button class="btn outline block" id="issue" style="margin-top:14px">${t('report_issue')}</button>` : ''}<div style="height:16px"></div>`;
+      CG.bindComplaints($('#c', el), load);
+      $('#issue', el)?.addEventListener('click', () => disputeModal(x, load));
+    };
+    load().catch((err) => toast(err.message));
   });
 
   // ------------------------------------------------------------------ wallet

@@ -182,9 +182,33 @@ document.addEventListener('click', (e) => { const el = e.target.closest('[data-g
       <div class="card" style="margin-top:14px">${[[en() ? 'Gross fares' : 'Courses brutes', e.gross], [en() ? 'Tips' : 'Pourboires', e.tips], ['Commission ConakryGo', -e.commission], [en() ? 'Cash collected' : 'Espèces encaissées', e.cash_collected]].map(([l, v]) => `<div class="row between" style="padding:6px 0"><span class="muted">${l}</span><b class="num">${v < 0 ? '−' + money(-v) : money(v)}</b></div>`).join('')}</div>
       <div class="card" style="margin-top:14px"><div class="row between"><div><div class="small muted">${en() ? 'Wallet balance' : 'Solde portefeuille'}</div><b class="num" style="font-size:20px;color:${me.wallet.balance < 0 ? 'var(--red)' : 'inherit'}">${money(me.wallet.balance)}</b></div>
         ${me.wallet.balance < 0 ? `<button class="btn sm" id="settle">${en() ? 'Pay commission' : 'Régler la commission'}</button>` : `<button class="btn sm ghost" id="withdraw">${t('withdraw')}</button>`}</div>
-        ${me.wallet.balance < 0 ? `<p class="tiny muted" style="margin-top:8px">${en() ? 'Commission owed on cash trips. Settle by Orange Money / MTN MoMo to stay online.' : 'Commission due sur les courses en espèces. Réglez par Orange Money / MTN MoMo pour rester en ligne.'}</p>` : ''}</div><div style="height:16px"></div>`;
+        ${me.wallet.balance < 0 ? `<p class="tiny muted" style="margin-top:8px">${en() ? 'Commission owed on cash trips. Settle by Orange Money / MTN MoMo to stay online.' : 'Commission due sur les courses en espèces. Réglez par Orange Money / MTN MoMo pour rester en ligne.'}</p>` : ''}</div>
+      <h3 style="margin:18px 2px 8px">${en() ? 'Recent trips' : 'Courses récentes'}</h3><div class="card" style="padding:4px 14px"><div class="list" id="trips"><div class="empty">…</div></div></div><div style="height:16px"></div>`;
+    api('GET', '/driver/trips?limit=20').then((r) => {
+      $('#trips', el).innerHTML = r.trips.map((x) => `<div class="list-item" data-go="/trip/${x.id}" style="cursor:pointer"><div style="width:40px">${serviceArt[x.service] || ''}</div>
+        <div class="grow" style="min-width:0"><b class="small">${esc(x.dropoff_address || '')}</b><div class="tiny muted">${CG.date(x.requested_at)} · ${esc(x.code)}</div></div>
+        <div style="text-align:right">${x.final_fare || x.estimated_fare ? `<b class="small num">${money(x.final_fare || x.estimated_fare)}</b>` : ''}
+          ${x.open_complaints ? `<div><span class="badge amber">${icons.flag.replace('<svg', '<svg style="width:12px;height:12px"')} ${x.open_complaints}</span></div>` : x.complaints ? `<div><span class="badge gray">${x.complaints}</span></div>` : ''}</div></div>`).join('')
+        || `<div class="empty">${en() ? 'No trips yet' : 'Aucune course'}</div>`;
+    }).catch(() => {});
     $('#settle', el)?.addEventListener('click', async () => { await api('POST', '/driver/wallet/top-up', { amount: Math.abs(me.wallet.balance), method: 'orange_money', msisdn: CG.session()?.user?.phone || '622200001' }); toast(t('approve_phone')); });
     $('#withdraw', el)?.addEventListener('click', async () => { await api('POST', '/driver/payouts', { amount: me.wallet.balance, method: 'orange_money', msisdn: CG.session()?.user?.phone }); toast('✓'); });
+  };
+
+  // One past trip with the customer complaints about it (the driver can give their side)
+  routes.trip = async (id) => {
+    const el = screen(`<div class="topbar"><button class="icon-btn" data-go="/earnings">${icons.back}</button><h2 class="grow">${en() ? 'Trip details' : 'Détail de la course'}</h2></div><div class="screen-pad" id="c"><div class="empty">…</div></div>`);
+    const load = async () => {
+      const r = await api('GET', '/trips/' + id);
+      const x = r.trip;
+      $('#c', el).innerHTML = `<div class="card"><div class="row between"><b>${esc(label(x.service))}</b><span class="tiny muted">${esc(x.code)}</span></div>
+          <div class="row" style="margin-top:10px;align-items:stretch"><div class="route-dots"><span class="a"></span><span class="l"></span><span class="b"></span></div>
+            <div class="grow col" style="gap:10px"><div class="small">${esc(x.pickup_address)}</div><div class="small">${esc(x.dropoff_address)}</div></div></div>
+          <div class="row between" style="margin-top:12px"><span class="small muted">${CG.date(x.requested_at)} ${CG.time(x.requested_at)} · ${esc(x.customer_name || '')}</span><b class="num">${money(x.final_fare || x.estimated_fare)}</b></div></div>
+        ${CG.complaintsBlock(r.complaints) || `<div class="card" style="margin-top:14px"><span class="small muted">${en() ? 'No complaint about this trip.' : 'Aucune réclamation sur cette course.'}</span></div>`}<div style="height:16px"></div>`;
+      CG.bindComplaints($('#c', el), load);
+    };
+    load().catch((err) => toast(err.message));
   };
 
   routes.documents = async () => {

@@ -188,7 +188,28 @@
     simulateTrip(activeTrip);
     return { trip: activeTrip };
   });
-  R('GET', '/trips/:id', (_b, _q, p) => ({ trip: activeTrip && activeTrip.id === p.id ? activeTrip : myTrips[0] }));
+  // Complaints attached to past trips (demo): seen by the customer and by the driver
+  const demoComplaints = {};
+  const complaintFor = (tripId, side) => (demoComplaints[tripId] || []).map((c) => ({ ...c, side, can_reply: !['resolved', 'rejected'].includes(c.status),
+    messages: c.messages.filter((m) => m.audience === 'all' || m.audience === (side === 'opener' ? 'opener' : 'involved')).map((m) => ({ ...m, mine: m.by === side })) }));
+  if (myTrips[1]) {
+    demoComplaints[myTrips[1].id] = [{ id: 'cmp-1', code: 'LIT-8K3Q2', category: 'overcharge', category_label: 'Prix facturé', status: 'investigating', created_at: ago(300),
+      description: 'Le prix final était 5 000 GNF de plus que l\'estimation, sans détour.', resolution: null,
+      messages: [{ id: 1, body: 'Merci, nous comparons le trajet GPS avec l\'estimation.', by: 'staff', audience: 'opener', is_staff: true, author: 'Support', created_at: ago(250) },
+        { id: 2, body: 'Un client nous signale un écart de prix. Pouvez-vous nous expliquer le trajet ?', by: 'staff', audience: 'involved', is_staff: true, author: 'Support', created_at: ago(240) }] }];
+  }
+  R('GET', '/trips/:id', (_b, _q, p) => {
+    const trip = activeTrip && activeTrip.id === p.id ? activeTrip : myTrips.find((x) => x.id === p.id) || myTrips[0];
+    const side = CG.session()?.user?.role === 'driver' || location.pathname.startsWith('/driver') ? 'involved' : 'opener';
+    return { trip, complaints: complaintFor(trip.id, side) };
+  });
+  R('GET', '/driver/trips', () => ({ trips: myTrips.map((x) => ({ ...x, complaints: (demoComplaints[x.id] || []).length, open_complaints: (demoComplaints[x.id] || []).filter((c) => !['resolved', 'rejected'].includes(c.status)).length })) }));
+  R('POST', '/disputes/:id/messages', (b, _q, p) => {
+    const side = location.pathname.startsWith('/driver') || location.pathname.startsWith('/merchant') ? 'involved' : 'opener';
+    if (p.id === 'cmp-o1') orderComplaint.messages.push({ id: Date.now(), body: b.body, by: 'involved', audience: 'involved', is_staff: false, author: 'Vous', created_at: new Date().toISOString() });
+    for (const list of Object.values(demoComplaints)) { const c = list.find((x) => x.id === p.id); if (c) c.messages.push({ id: Date.now(), body: b.body, by: side, audience: side, is_staff: false, author: 'Vous', created_at: new Date().toISOString() }); }
+    return { message: { body: b.body } };
+  });
   R('POST', '/trips/:id/cancel', (_b, _q, p) => { const ri = reservations.findIndex((x) => x.id === p.id); if (ri >= 0) { const [r] = reservations.splice(ri, 1); r.status = 'cancelled_by_customer'; return { trip: r }; } if (activeTrip) activeTrip.status = 'cancelled_by_customer'; const t = activeTrip; activeTrip = null; return { trip: t, cancellationFee: 0 }; });
   R('POST', '/trips/:id/rate', () => ({ rating: { stars: 5 } }));
   R('POST', '/trips/:id/tip', (b) => ({ trip: { tip: b.amount } }));
@@ -216,7 +237,12 @@
   R('GET', '/merchants/:id', (_b, _q, p) => ({ merchant: merchants.find((m) => m.id === p.id), products: products[p.id] || [], categories: [] }));
   R('POST', '/orders/quote', (b) => { const sub = b.items.reduce((s, it) => s + (Object.values(products).flat().find((p) => p.id === it.productId)?.price || 0) * it.quantity, 0); return { subtotal: sub, deliveryFee: 8000, serviceFee: sub < 30000 ? 2000 : 0, total: sub + 8000 + (sub < 30000 ? 2000 : 0), etaMin: 35 }; });
   R('POST', '/orders', () => ({ order: { id: 'ord-demo', code: code('CMD'), status: 'pending' }, action: { type: 'none' } }));
-  R('POST', '/disputes', () => ({ dispute: { code: code('LIT') } }));
+  R('POST', '/disputes', (b) => {
+    const c = { id: 'cmp-' + Date.now(), code: code('LIT'), category: b.category, category_label: { overcharge: 'Prix facturé', lost_item: 'Objet perdu', driver_behavior: 'Comportement du chauffeur', safety: 'Sécurité' }[b.category] || 'Autre',
+      status: 'open', created_at: new Date().toISOString(), description: b.description, resolution: null, messages: [] };
+    if (b.tripId) (demoComplaints[b.tripId] = demoComplaints[b.tripId] || []).push(c);
+    return { dispute: c };
+  });
 
   // Driver
   const earningsDaily = days(7).map((d, i) => ({ day: d, trips: 8 + ((i * 5) % 9), net: r500(180000 + rnd() * 220000) }));
@@ -251,7 +277,14 @@
   // Merchant
   R('GET', '/merchant/me', () => ({ merchant: { ...merchants[0], min_order: 15000, payout_method: 'orange_money', payout_phone: '+224622300001', status: 'active' } }));
   R('PATCH', '/merchant/me', (b) => { if (b.isOpen !== undefined) merchants[0].is_open = b.isOpen; return { merchant: merchants[0] }; });
-  R('GET', '/merchant/orders', () => ({ orders: merchantOrders }));
+  const orderComplaint = { id: 'cmp-o1', code: 'LIT-5R2W9', category: 'missing_items', category_label: 'Articles manquants', status: 'awaiting_reply', created_at: ago(90),
+    description: 'Il manquait le jus de bissap dans ma commande.', resolution: null,
+    messages: [{ id: 1, body: 'Pouvez-vous confirmer si le bissap a bien été mis dans le sac ?', by: 'staff', audience: 'involved', is_staff: true, author: 'Support', created_at: ago(60) }] };
+  R('GET', '/merchant/orders', () => ({ orders: merchantOrders.map((o, i) => (i === 5 ? { ...o, complaints: 1, open_complaints: 1 } : o)) }));
+  R('GET', '/merchant/orders/:id', (_b, _q, p) => {
+    const o = merchantOrders.find((x) => x.id === p.id) || merchantOrders[0];
+    return { order: o, items: o.items, complaints: merchantOrders.indexOf(o) === 5 ? [{ ...orderComplaint, side: 'involved', can_reply: true, messages: orderComplaint.messages.map((m) => ({ ...m, mine: m.by === 'involved' })) }] : [] };
+  });
   R('POST', '/merchant/orders/:id/status', (b, _q, p) => { const o = merchantOrders.find((x) => x.id === p.id); if (o) o.status = b.status; return { order: o }; });
   R('GET', '/merchant/products', () => ({ products: products.m1.map((p, i) => ({ ...p, stock: i === 2 ? 4 : null })) }));
   R('POST', '/merchant/products', (b) => { const p = { id: id(), name_fr: b.nameFr, name_en: b.nameEn, price: b.price, is_available: true }; products.m1.push(p); return { product: p }; });

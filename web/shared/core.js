@@ -227,6 +227,35 @@
     root.addEventListener(event, (e) => { const el = e.target.closest(selector); if (el && root.contains(el)) fn(e, el); });
   }
 
+  // ------------------------------------------------------------------ Complaints attached to a trip / order
+  // Same block in the customer, driver and merchant apps. `list` comes from GET /trips/:id, /orders/:id…
+  const COMPLAINT_STATUS = { open: ['amber', 'En cours d\'examen', 'Under review'], investigating: ['blue', 'En cours d\'examen', 'Under review'], awaiting_reply: ['amber', 'Réponse attendue', 'Reply needed'],
+    escalated: ['red', 'Escaladée', 'Escalated'], resolved: ['', 'Résolue', 'Resolved'], rejected: ['gray', 'Clôturée', 'Closed'] };
+  function complaintsBlock(list) {
+    if (!list || !list.length) return '';
+    const L2 = (fr, e) => (state.lang === 'en' ? e : fr);
+    return `<div class="card" style="margin-top:14px;border:1.5px solid #F6D9A8"><div class="row" style="gap:8px">${icons.flag.replace('<svg', '<svg style="width:18px;height:18px;color:#B8761A"')}<b>${L2('Réclamations', 'Complaints')} (${list.length})</b></div>
+      ${list.map((c) => { const [cls, fr, enl] = COMPLAINT_STATUS[c.status] || ['gray', c.status, c.status]; return `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <div class="row between" style="gap:8px"><b class="small">${esc(c.category_label || c.category)}</b><span class="badge ${cls}">${esc(L2(fr, enl))}</span></div>
+        <div class="tiny muted">${esc(c.code)} · ${date(c.created_at)} · ${c.side === 'opener' ? L2('envoyée par vous', 'sent by you') : c.side === 'involved' ? L2('concerne votre course / commande', 'about your trip / order') : ''}</div>
+        ${c.protected ? `<div class="small" style="margin-top:6px;background:#F1F4F2;border-radius:10px;padding:8px 10px">${L2('Un signalement de sécurité est en cours d\'examen par le support. Vous serez contacté si nécessaire.', 'A safety report is being reviewed by support. You will be contacted if needed.')}</div>`
+          : `<div class="small" style="margin-top:6px;background:#FFF8EC;border-radius:10px;padding:8px 10px;white-space:pre-wrap">${esc(c.description || '')}</div>`}
+        ${c.resolution ? `<div class="small" style="margin-top:6px"><b>${L2('Décision du support', 'Support decision')} :</b> ${esc(c.resolution)}</div>` : ''}
+        ${(c.messages || []).map((m) => `<div style="margin-top:6px;padding:8px 10px;border-radius:10px;background:${m.mine ? 'var(--green-50)' : '#F1F4F2'}"><div class="tiny muted">${m.mine ? L2('Vous', 'You') : m.is_staff ? L2('Support ConakryGo', 'ConakryGo support') : esc(m.author)} · ${time(m.created_at)}</div><div class="small" style="white-space:pre-wrap">${esc(m.body)}</div></div>`).join('')}
+        ${c.can_reply ? `<div class="row" style="gap:6px;margin-top:8px"><textarea class="input" data-reply="${c.id}" rows="2" maxlength="2000" placeholder="${c.side === 'involved' ? L2('Donnez votre version au support…', 'Give your side to support…') : L2('Ajouter une précision…', 'Add a detail…')}" style="min-height:44px"></textarea>
+          <button class="btn sm" data-send="${c.id}">${L2('Envoyer', 'Send')}</button></div>
+          ${c.side === 'involved' ? `<div class="tiny muted" style="margin-top:4px">${L2('Votre message est lu par le support, pas par le client.', 'Your message is read by support, not by the customer.')}</div>` : ''}` : ''}
+      </div>`; }).join('')}</div>`;
+  }
+  function bindComplaints(rootEl, onSent) {
+    rootEl.querySelectorAll('[data-send]').forEach((b) => b.addEventListener('click', async () => {
+      const box = rootEl.querySelector(`[data-reply="${b.dataset.send}"]`);
+      if (!box.value.trim()) return;
+      b.disabled = true;
+      try { await api('POST', `/disputes/${b.dataset.send}/messages`, { body: box.value.trim() }); toast(state.lang === 'en' ? 'Sent to support' : 'Envoyé au support'); onSent?.(); } catch (err) { b.disabled = false; toast(err.message); }
+    }));
+  }
+
   // ------------------------------------------------------------------ Map
   // Google Maps when a browser key is configured and data saver is off; otherwise a
   // lightweight SVG map (zero network) — both draw pins, the route and drivers.
@@ -427,6 +456,6 @@
   function setLowData(v) { state.lowData = !!v; store.set('lowData', !!v); applyPrefs(); }
 
   window.CG = { cfg, state, store, t, dict, money, compact, time, date, esc, icons, serviceArt, logo, avatar, api, session, setSession, enableDemo,
-    realtime, toast, modal, $, $$, on, mountMap, mountPickerMap, canPickOnMap, fakeRoute, barChart, lineChart, donut, applyPrefs, setLang, setLowData };
+    realtime, toast, modal, $, $$, on, complaintsBlock, bindComplaints, mountMap, mountPickerMap, canPickOnMap, fakeRoute, barChart, lineChart, donut, applyPrefs, setLang, setLowData };
   document.addEventListener('DOMContentLoaded', applyPrefs);
 })();
