@@ -391,6 +391,54 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
     assert.equal(analytics.status, 200);
   });
 
+  await t.test('merchant portal: product photo, discount price, dashboard; customers see them', async () => {
+    const owner = await otpLogin('+224622300001', 'merchant_owner');
+    const tok = owner.accessToken;
+    // a discount must be higher than the price to be kept
+    let r = await api('post', '/merchant/products', tok).send({ nameFr: 'Attiéké poisson', nameEn: 'Attieke with fish', price: 30000, compareAtPrice: 36000, descriptionFr: 'Semoule de manioc' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const pid = r.body.product.id;
+    assert.equal(Number(r.body.product.compare_at_price), 36000);
+    // smallest valid PNG (1×1)
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+    r = await api('put', `/merchant/products/${pid}/image`, tok).send({ dataUrl: png });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const url = new URL(r.body.product.image_url);
+    assert.match(url.pathname, new RegExp(`^/media/products/${pid}$`));
+    const img = await request(app).get(url.pathname + url.search);
+    assert.equal(img.status, 200);
+    assert.equal(img.headers['content-type'], 'image/png');
+    assert.match(img.headers['cache-control'], /immutable/);
+    // text pretending to be an image is refused
+    r = await api('put', `/merchant/products/${pid}/image`, tok).send({ dataUrl: 'data:image/jpeg;base64,' + Buffer.from('hello world').toString('base64') });
+    assert.equal(r.status, 400);
+    // another merchant cannot touch this product
+    const other = await otpLogin('+224622777301', 'merchant_owner');
+    assert.equal((await api('put', `/merchant/products/${pid}/image`, other.accessToken).send({ dataUrl: png })).status, 404);
+
+    const d = await api('get', '/merchant/dashboard', tok);
+    assert.equal(d.status, 200, JSON.stringify(d.body));
+    for (const k of ['preparing', 'out', 'delivered', 'preparing_delta']) assert.ok(k in d.body.kpis, k);
+    assert.equal(d.body.trends.monthly.length, 12);
+    assert.ok(d.body.popular.some((x) => x.id === pid));
+    assert.ok(Array.isArray(d.body.recent));
+
+    // customers: store list shows the photo and the deal; searching a dish finds the store
+    const list = await api('get', '/merchants?category=restaurant&q=atti');
+    const store = list.body.merchants.find((x) => x.slug === 'chez-fatou');
+    assert.ok(store, 'dish search finds the store');
+    assert.equal(store.has_promo, true);
+    assert.ok(store.photos.length >= 1);
+    const page = await api('get', `/merchants/${store.id}`);
+    const prod = page.body.products.find((x) => x.id === pid);
+    assert.ok(prod && prod.image_url && 'sold' in prod);
+
+    r = await api('delete', `/merchant/products/${pid}/image`, tok);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.product.image_url, null);
+    assert.equal((await request(app).get(url.pathname)).status, 404);
+  });
+
   await t.test('staff: RBAC, admin overview, super admin roles, call-center booking', async () => {
     const hash = await bcrypt.hash('correct horse battery staple', 4);
     await db.query(`INSERT INTO users (phone, email, full_name, role, password_hash) VALUES

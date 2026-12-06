@@ -616,39 +616,133 @@
   });
 
   // ------------------------------------------------------------------ food & shopping
+  const FD_CATS = [['restaurant', '🍲', 'Restaurants', 'Restaurants'], ['supermarket', '🛒', 'Supermarchés', 'Supermarkets'], ['pharmacy', '💊', 'Pharmacies', 'Pharmacies'],
+    ['grocery', '🥬', 'Épiceries', 'Groceries'], ['electronics', '📱', 'Électronique', 'Electronics'], ['fashion', '👗', 'Mode', 'Fashion']];
+  const dishArt = '<svg viewBox="0 0 120 120" aria-hidden="true"><rect width="120" height="120" fill="#FFF1EA"/><circle cx="60" cy="62" r="40" fill="#fff"/><path d="M36 68c6-16 42-16 48 0-9 9-39 9-48 0z" fill="#FF9A5A"/><circle cx="50" cy="59" r="5" fill="#FF4F6D"/><circle cx="64" cy="55" r="5" fill="#3BB273"/><circle cx="73" cy="62" r="4" fill="#FFC542"/></svg>';
+  const pic = (url) => (url && !state.lowData ? `<img src="${esc(url)}" alt="" loading="lazy">` : dishArt);
+  const offPct = (p) => (p.compare_at_price > p.price ? Math.round((1 - p.price / p.compare_at_price) * 100) : 0);
+  const fdPrice = (p) => `<span class="fd-price num">${money(p.price)}${offPct(p) ? `<s>${money(p.compare_at_price)}</s>` : ''}</span>`;
+  const etaRange = (m) => `${m.prep_time_min + 10}–${m.prep_time_min + 25} min`;
+  const cover = (m, cls = '') => {
+    const ph = state.lowData ? [] : (m.photos || []).filter(Boolean);
+    if (!ph.length) return `<div class="fd-cover none ${cls}" style="background:linear-gradient(120deg,${m.color || '#23A35E'},#12362A)"></div>`;
+    return `<div class="fd-cover ${ph.length < 3 ? 'one' : ''} ${cls}">${ph.slice(0, ph.length < 3 ? 1 : 3).map((u) => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>`;
+  };
+  const logoBox = (m) => `<div class="fd-logo" style="background:${m.color || 'var(--forest)'}">${m.logo_url && !state.lowData ? `<img src="${esc(m.logo_url)}" alt="">` : esc((m.name || '?').trim()[0])}</div>`;
+  const cartCount = () => Object.values(S.cart.items).reduce((n, i) => n + i.quantity, 0);
+  const cartSum = () => Object.values(S.cart.items).reduce((n, i) => n + i.quantity * i.price, 0);
+  const cartBtn = () => (cartCount() ? `<button class="icon-btn" data-go-cart aria-label="${t('cart')}" style="position:relative">${icons.store}<span class="badge" style="position:absolute;top:-4px;right:-4px;background:var(--fd-accent);color:#fff;padding:1px 6px">${cartCount()}</span></button>` : '');
+
   route('food', async (category = 'restaurant') => {
-    const el = screen(`${topbar(category === 'restaurant' ? t('restaurants') : t('shopping'))}<div class="screen-pad">
-      <div class="row" style="gap:8px;overflow-x:auto;margin-bottom:12px">${[['restaurant', 'Restaurants'], ['pharmacy', 'Pharmacies'], ['supermarket', 'Supermarchés']].map(([k, l]) => `<a class="chip ${k === category ? 'active' : ''}" href="#/food/${k}">${l}</a>`).join('')}</div>
-      <div class="col" id="list"><div class="empty">…</div></div></div>`, { tab: 'home' });
+    let q = ''; let filter = 'all'; let timer = null;
+    const el = screen(`${topbar(FD_CATS.find((c) => c[0] === category)?.[state.lang === 'en' ? 3 : 2] || t('restaurants'), 'home', cartBtn())}<div class="screen-pad" style="padding-top:4px">
+      <label class="fd-search">${icons.search}<input id="q" type="search" placeholder="${L('Plat, restaurant, produit…', 'Dish, restaurant, product…')}" autocomplete="off"></label>
+      <div class="fd-scroll" style="margin-top:16px">${FD_CATS.map(([k, ic, fr, en]) => `<a class="fd-cat ${k === category ? 'active' : ''}" href="#/food/${k}"><span class="ic">${ic}</span>${state.lang === 'en' ? en : fr}</a>`).join('')}</div>
+      <div class="fd-filters">${[['all', L('Tout', 'All')], ['open', L('Ouverts', 'Open now')], ['promo', L('🔥 Promos', '🔥 Deals')], ['fast', L('⚡ Rapides', '⚡ Fast')], ['top', L('★ 4,5+', '★ 4.5+')]].map(([k, l]) => `<button class="chip ${k === filter ? 'active' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
+      <div id="banner"></div><div id="list" style="margin-bottom:24px"><div class="empty">…</div></div></div>`, { tab: 'home' });
     bindBack(el);
-    const r = await api('GET', '/merchants?category=' + category);
-    $('#list', el).innerHTML = r.merchants.map((m) => `<a class="card" href="#/merchant/${m.id}" style="padding:0;overflow:hidden;color:inherit;${m.is_open ? '' : 'opacity:.55'}">
-      ${state.lowData ? '' : `<div style="height:96px;background:linear-gradient(120deg,${m.color || '#23A35E'},#12362A);display:flex;align-items:flex-end;padding:10px"><span class="badge" style="background:#fff">${m.prep_time_min + 15}-${m.prep_time_min + 30} min</span></div>`}
-      <div style="padding:12px 14px"><div class="row between"><b>${esc(m.name)}</b><span class="small bold">★ ${Number(m.rating_avg).toFixed(1)}</span></div>
-      <div class="small muted">${esc(m.description || '')}${m.is_open ? '' : ' · ' + (state.lang === 'en' ? 'Closed' : 'Fermé')}</div></div></a>`).join('') || `<div class="empty">—</div>`;
+    $('[data-go-cart]', el)?.addEventListener('click', () => go('/cart'));
+    let merchants = [];
+    const draw = () => {
+      const list = merchants.filter((m) => filter === 'all' || (filter === 'open' && m.is_open) || (filter === 'promo' && m.has_promo) || (filter === 'fast' && m.prep_time_min <= 20) || (filter === 'top' && +m.rating_avg >= 4.5));
+      const promo = merchants.find((m) => m.has_promo && m.is_open);
+      $('#banner', el).innerHTML = promo && filter === 'all' && !q ? `<a class="fd-banner" href="#/merchant/${promo.id}"><b>${L('Promos chez', 'Deals at')} ${esc(promo.name.split('—')[0].trim())}</b><span>${L('Prix réduits sur une sélection de plats, aujourd’hui.', 'Lower prices on selected dishes today.')}</span>${promo.photos?.[0] && !state.lowData ? `<img src="${esc(promo.photos[0])}" alt="">` : `<span class="art">${dishArt}</span>`}</a>` : '';
+      $('#list', el).innerHTML = (list.length ? `<div class="fd-section-title"><h3>${q ? L('Résultats', 'Results') : L('Près de vous', 'Near you')}</h3><span class="small muted">${list.length}</span></div>` : '')
+        + list.map((m) => `<a class="fd-store" href="#/merchant/${m.id}">
+          <div style="position:relative">${cover(m)}<div class="pills" style="position:absolute;left:10px;right:10px;top:10px;display:flex;justify-content:space-between">
+            <span class="fd-pill">${icons.clock.replace('<svg', '<svg style="width:13px;height:13px"')} ${etaRange(m)}</span>${m.has_promo ? `<span class="fd-pill promo">${L('Promo', 'Deal')}</span>` : ''}</div>
+            ${m.is_open ? '' : `<div class="fd-closed">${L('Fermé pour le moment', 'Closed for now')}</div>`}</div>
+          <div class="body">${logoBox(m)}<div class="grow" style="min-width:0"><div class="row between" style="align-items:flex-start;gap:8px"><h4>${esc(m.name)}</h4><span class="small bold" style="white-space:nowrap"><span class="fd-star">★</span> ${Number(m.rating_avg).toFixed(1)} <span class="muted tiny">(${m.rating_count})</span></span></div>
+            <div class="fd-meta"><span>${esc(m.description || '')}</span></div>
+            <div class="fd-meta">${m.distance_m ? `<span>${(m.distance_m / 1000).toFixed(1)} km</span>` : m.landmark ? `<span>${esc(m.landmark)}</span>` : ''}${m.from_price ? `<span>${L('dès', 'from')} <b>${money(m.from_price)}</b></span>` : ''}</div></div></div></a>`).join('')
+        || `<div class="empty">${q ? L('Rien trouvé. Essayez un autre mot.', 'Nothing found. Try another word.') : L('Aucune boutique ici pour le moment.', 'No stores here yet.')}</div>`;
+    };
+    const load = async () => {
+      const r = await api('GET', `/merchants?category=${category}${q ? '&q=' + encodeURIComponent(q) : ''}`);
+      merchants = r.merchants; draw();
+    };
+    $('#q', el).addEventListener('input', (e) => { clearTimeout(timer); timer = setTimeout(() => { q = e.target.value.trim(); load(); }, 300); });
+    CG.on(el, 'click', '[data-f]', (_e, b) => { filter = b.dataset.f; $$('[data-f]', el).forEach((x) => x.classList.toggle('active', x === b)); draw(); });
+    await load();
   });
 
   route('merchant', async (id) => {
     const r = await api('GET', '/merchants/' + id);
     const m = r.merchant;
     if (S.cart.merchant?.id !== m.id) S.cart = { merchant: m, items: {} };
-    const el = screen(`${topbar(m.name, 'food/' + m.category)}<div class="screen-pad">
-      <p class="small muted">${esc(m.landmark || '')} · ★ ${Number(m.rating_avg).toFixed(1)} (${m.rating_count})</p>
-      <div class="card" style="padding:4px 14px;margin-top:12px"><div class="list" id="menu"></div></div><div style="height:90px"></div></div>
-      <div style="position:absolute;left:18px;right:18px;bottom:${16}px;z-index:30" id="cartbar"></div>`);
+    const pn = (p) => (state.lang === 'en' ? p.name_en || p.name_fr : p.name_fr);
+    const pd = (p) => (state.lang === 'en' ? p.description_en || p.description_fr : p.description_fr) || '';
+    const popular = [...r.products].sort((a, b) => (b.sold || 0) - (a.sold || 0) || offPct(b) - offPct(a)).slice(0, 6);
+    const cats = (r.categories || []).filter((c) => r.products.some((p) => p.category_id === c.id));
+    const groups = [...cats.map((c) => ({ id: c.id, name: state.lang === 'en' ? c.name_en : c.name_fr, items: r.products.filter((p) => p.category_id === c.id) }))];
+    const rest = r.products.filter((p) => !cats.some((c) => c.id === p.category_id));
+    if (rest.length) groups.push({ id: 'other', name: cats.length ? L('Autres', 'More') : L('Menu', 'Menu'), items: rest });
+    const photos = [...new Set(r.products.map((p) => p.image_url).filter(Boolean))];
+    const el = screen(`<div class="fd-hero">${cover({ ...m, photos: photos.slice(0, 3) })}<div class="bar"><button class="icon-btn" data-back="food/${m.category}" aria-label="${t('back')}">${icons.back}</button>${cartBtn()}</div></div>
+      <div class="fd-head"><div class="row between" style="align-items:flex-start;gap:10px"><h1>${esc(m.name)}</h1>${m.is_open ? `<span class="badge green">${L('Ouvert', 'Open')}</span>` : `<span class="badge gray">${L('Fermé', 'Closed')}</span>`}</div>
+        <div class="small muted" style="margin-top:4px">${esc(m.description || '')}</div>
+        <div class="small muted" style="margin-top:4px">${icons.pin.replace('<svg', '<svg style="width:13px;height:13px;vertical-align:-2px"')} ${esc(m.landmark || m.address || '')}</div>
+        <div class="fd-facts"><div><b><span class="fd-star">★</span> ${Number(m.rating_avg).toFixed(1)}</b><span>${m.rating_count} ${L('avis', 'reviews')}</span></div><div><b>${etaRange(m)}</b><span>${L('Livraison', 'Delivery')}</span></div><div><b class="num">${m.min_order ? CG.compact(m.min_order) + ' GNF' : '—'}</b><span>${L('Minimum', 'Minimum')}</span></div></div></div>
+      <div class="screen-pad" style="padding-top:14px"><label class="fd-search">${icons.search}<input id="mq" type="search" placeholder="${L('Rechercher dans le menu', 'Search the menu')}" autocomplete="off"></label></div>
+      <div class="fd-tabs" id="tabs"></div>
+      <div class="screen-pad" style="padding-top:6px" id="menu"></div>
+      <div class="fd-cartbar" id="cartbar"></div>`);
     bindBack(el);
+    $$('[data-go-cart]', el).forEach((b) => b.addEventListener('click', () => go('/cart')));
+    let mq = '';
+    const qty = (pid) => S.cart.items[pid]?.quantity || 0;
+    const addBtn = (p) => `<button class="fd-add ${qty(p.id) ? 'in' : ''}" data-inc="${p.id}" aria-label="${t('add_to_cart')} ${esc(pn(p))}">${qty(p.id) || icons.plus}</button>`;
     const draw = () => {
-      $('#menu', el).innerHTML = r.products.map((p) => { const q = S.cart.items[p.id]?.quantity || 0; return `<div class="list-item">
-        <div class="grow"><b>${esc(state.lang === 'en' ? p.name_en : p.name_fr)}</b><div class="small muted num">${money(p.price)}</div></div>
-        ${q ? `<div class="row" style="gap:8px"><button class="icon-btn" style="width:34px;height:34px" data-dec="${p.id}">${icons.minus}</button><b>${q}</b><button class="icon-btn" style="width:34px;height:34px" data-inc="${p.id}">${icons.plus}</button></div>`
-        : `<button class="btn sm ghost" data-inc="${p.id}">${t('add_to_cart')}</button>`}</div>`; }).join('');
-      const count = Object.values(S.cart.items).reduce((s, i) => s + i.quantity, 0);
-      const sum = Object.values(S.cart.items).reduce((s, i) => s + i.quantity * i.price, 0);
-      $('#cartbar', el).innerHTML = count ? `<button class="btn block dark" id="cart" style="justify-content:space-between"><span class="badge" style="background:#fff;color:var(--forest)">${count}</span>${t('cart')}<span class="num">${money(sum)}</span></button>` : '';
+      const match = (p) => !mq || (pn(p) + ' ' + pd(p)).toLowerCase().includes(mq);
+      const shown = groups.map((g) => ({ ...g, items: g.items.filter(match) })).filter((g) => g.items.length);
+      $('#tabs', el).innerHTML = (mq ? [] : [{ id: 'pop', name: L('Populaires', 'Popular') }]).concat(shown).map((g, i) => `<button data-tab="${g.id}" class="${i === 0 ? 'active' : ''}">${esc(g.name)}</button>`).join('');
+      $('#menu', el).innerHTML = (!mq && popular.length > 2 ? `<div class="fd-group" id="g-pop"><h3>${L('Les plus commandés', 'Most ordered')}</h3><div class="fd-popular">${popular.map((p) => `<div class="fd-pop" data-open="${p.id}">
+          <div class="ph">${pic(p.image_url)}${offPct(p) ? `<span class="fd-off">−${offPct(p)}%</span>` : ''}</div>${addBtn(p)}
+          <div class="tx"><b>${esc(pn(p))}</b>${fdPrice(p)}</div></div>`).join('')}</div></div>` : '')
+        + shown.map((g) => `<div class="fd-group" id="g-${g.id}"><h3>${esc(g.name)}</h3>${g.items.map((p) => `<div class="fd-item" data-open="${p.id}">
+          <div class="tx"><b>${esc(pn(p))}</b>${offPct(p) ? `<span class="fd-tag">−${offPct(p)}%</span>` : ''}${pd(p) ? `<p>${esc(pd(p))}</p>` : '<div style="height:6px"></div>'}${fdPrice(p)}${p.sold >= 20 ? `<div class="tiny muted" style="margin-top:4px">🔥 ${L('Populaire', 'Popular')}</div>` : ''}</div>
+          <div class="ph ${p.image_url && !state.lowData ? '' : 'noimg'}">${p.image_url && !state.lowData ? pic(p.image_url) : ''}${addBtn(p)}</div></div>`).join('')}</div>`).join('')
+        || `<div class="empty">${L('Aucun plat ne correspond.', 'No dish matches.')}</div>`;
+      $('#cartbar', el).innerHTML = cartCount() ? `<button class="btn block dark" id="cart"><span class="badge" style="background:#fff;color:var(--forest)">${cartCount()}</span><span>${L('Voir le panier', 'View cart')}</span><span class="num">${money(cartSum())}</span></button>`
+        + (m.min_order && cartSum() < m.min_order ? `<div class="tiny center muted" style="margin-top:6px">${L('Encore', 'Add')} ${money(m.min_order - cartSum())} ${L('pour le minimum de commande', 'to reach the minimum order')}</div>` : '') : '';
       $('#cart', el)?.addEventListener('click', () => go('/cart'));
     };
-    CG.on(el, 'click', '[data-inc]', (_e, b) => { const p = r.products.find((x) => x.id === b.dataset.inc); const it = S.cart.items[p.id] || { productId: p.id, quantity: 0, price: p.price, name: state.lang === 'en' ? p.name_en : p.name_fr }; it.quantity++; S.cart.items[p.id] = it; draw(); });
-    CG.on(el, 'click', '[data-dec]', (_e, b) => { const it = S.cart.items[b.dataset.dec]; it.quantity--; if (!it.quantity) delete S.cart.items[b.dataset.dec]; draw(); });
+    const setQty = (p, n) => {
+      if (n <= 0) delete S.cart.items[p.id];
+      else S.cart.items[p.id] = { productId: p.id, quantity: n, price: p.price, name: pn(p), image_url: p.image_url };
+      draw();
+    };
+    // Dish sheet: big photo, description, quantity, then add
+    const openDish = (p) => {
+      let n = Math.max(1, qty(p.id));
+      CG.modal(`<div class="big">${pic(p.image_url)}<button class="icon-btn" data-close aria-label="${L('Fermer', 'Close')}">${icons.close}</button>${offPct(p) ? `<span class="fd-off" style="top:14px;left:14px">−${offPct(p)}%</span>` : ''}</div>
+        <div class="in"><h2>${esc(pn(p))}</h2>${pd(p) ? `<div class="desc">${esc(pd(p))}</div>` : ''}<div style="margin-top:10px">${fdPrice(p)}</div>
+          <div class="row between" style="margin-top:18px"><div class="fd-qty"><button id="mn" aria-label="−">${icons.minus}</button><b id="n">${n}</b><button id="pl" aria-label="+">${icons.plus}</button></div>
+            <button class="btn grow" id="ok" style="margin-left:12px" ${m.is_open ? '' : 'disabled'}></button></div>
+          ${m.is_open ? '' : `<div class="tiny muted" style="margin-top:8px">${L('Le restaurant est fermé pour le moment.', 'The restaurant is closed for now.')}</div>`}</div>`, {
+        onMount: (sh, close) => {
+          sh.classList.add('fd-sheet');
+          const upd = () => { $('#n', sh).textContent = n; $('#ok', sh).innerHTML = `${qty(p.id) ? L('Mettre à jour', 'Update') : t('add_to_cart')} · <span class="num">${money(n * p.price)}</span>`; };
+          $('#mn', sh).addEventListener('click', () => { n = Math.max(qty(p.id) ? 0 : 1, n - 1); upd(); });
+          $('#pl', sh).addEventListener('click', () => { n = Math.min(50, n + 1); upd(); });
+          $('#ok', sh).addEventListener('click', () => { setQty(p, n); close(); });
+          upd();
+        },
+      });
+    };
+    CG.on(el, 'click', '[data-inc]', (e, b) => { e.stopPropagation(); const p = r.products.find((x) => x.id === b.dataset.inc); if (!m.is_open) return openDish(p); setQty(p, qty(p.id) + 1); });
+    CG.on(el, 'click', '[data-open]', (_e, b) => openDish(r.products.find((x) => x.id === b.dataset.open)));
+    let tabLock = 0;
+    CG.on(el, 'click', '[data-tab]', (_e, b) => { tabLock = Date.now() + 1000; $$('[data-tab]', el).forEach((x) => x.classList.toggle('active', x === b)); $('#g-' + b.dataset.tab, el)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    $('#mq', el).addEventListener('input', (e) => { mq = e.target.value.trim().toLowerCase(); draw(); });
+    // Highlight the tab of the section being read
+    el.addEventListener('scroll', () => {
+      if (Date.now() < tabLock) return;
+      const groupsEls = $$('.fd-group', el); let cur = groupsEls[0];
+      groupsEls.forEach((g) => { if (g.getBoundingClientRect().top < 140) cur = g; });
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) cur = groupsEls[groupsEls.length - 1];
+      if (cur) $$('[data-tab]', el).forEach((x) => x.classList.toggle('active', 'g-' + x.dataset.tab === cur.id));
+    }, { passive: true });
     draw();
   });
 
@@ -657,7 +751,7 @@
     if (!items.length) return go('/home');
     const delivery = S.booking.pickup || DEFAULT_PICKUP;
     const el = screen(`${topbar(t('cart'), 'merchant/' + S.cart.merchant.id)}<div class="screen-pad col">
-      <div class="card"><b>${esc(S.cart.merchant.name)}</b><div class="list" style="margin-top:6px">${items.map((i) => `<div class="list-item"><b>${i.quantity}×</b><span class="grow">${esc(i.name)}</span><span class="num">${money(i.quantity * i.price)}</span></div>`).join('')}</div></div>
+      <div class="card"><b>${esc(S.cart.merchant.name)}</b><div class="list" style="margin-top:6px">${items.map((i) => `<div class="list-item">${i.image_url && !state.lowData ? `<img class="fd-cart-thumb" src="${esc(i.image_url)}" alt="">` : ''}<b>${i.quantity}×</b><span class="grow">${esc(i.name)}</span><span class="num">${money(i.quantity * i.price)}</span></div>`).join('')}</div></div>
       <div class="card"><div class="row"><span class="pay-logo cash">${icons.pin.replace('<svg', '<svg style="width:20px;height:20px"')}</span><div class="grow"><div class="small muted">${state.lang === 'en' ? 'Deliver to' : 'Livrer à'}</div><b>${esc(delivery.address)}</b></div></div>
         <input class="input" id="notes" style="margin-top:10px" placeholder="${state.lang === 'en' ? 'Note for the restaurant / rider' : 'Note pour le restaurant / livreur'}"></div>
       <div class="card" id="totals"><div class="empty">…</div></div>

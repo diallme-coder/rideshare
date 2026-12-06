@@ -34,7 +34,7 @@ function createApp() {
   }));
   app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : true, credentials: true }));
   app.use(compression());           // big win on 2G/3G
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '512kb' })); // room for one resized product photo
   app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' } }));
   app.use(clientContext);
 
@@ -66,6 +66,17 @@ function createApp() {
   api.use('/', require('./routes/public'));
   api.use((req, _res, next) => next(new AppError(404, 'NOT_FOUND', `No route ${req.method} ${req.path}`)));
   app.use('/api/v1', api);
+
+  // Product photos (uploaded from the merchant portal). URLs carry ?v=, so they can be cached for a year.
+  app.get('/media/products/:id', async (req, res, next) => {
+    try {
+      if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(404).end();
+      const img = await db.one('SELECT mime, data, updated_at FROM product_images WHERE product_id=$1', [req.params.id]);
+      if (!img) return res.status(404).end();
+      res.set({ 'Content-Type': img.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'Last-Modified': new Date(img.updated_at).toUTCString() });
+      res.send(img.data);
+    } catch (err) { next(err); }
+  });
 
   // Static web apps (customer web app, driver web, merchant portal, admin, super admin)
   const webDir = path.resolve(__dirname, '../../web');

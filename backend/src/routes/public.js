@@ -92,12 +92,18 @@ router.get('/merchants', validate({
 }), ah(async (req, res) => {
   const { category, q, lat, lng } = req.query;
   const merchants = await db.many(
-    `SELECT id, name, slug, category, description, address, landmark, lat, lng, logo_url, cover_url, is_open, prep_time_min,
-            min_order, rating_avg, rating_count,
-            CASE WHEN $3::float8 IS NOT NULL THEN round(haversine_m($3,$4,lat,lng)) END AS distance_m
-       FROM merchants WHERE status='active' AND ($1::merchant_category IS NULL OR category=$1)
-        AND ($2::text IS NULL OR name ILIKE '%' || $2 || '%')
-      ORDER BY is_open DESC, ${lat !== undefined ? 'distance_m ASC,' : ''} rating_avg DESC LIMIT 60`,
+    `SELECT m.id, m.name, m.slug, m.category, m.description, m.address, m.landmark, m.lat, m.lng, m.logo_url, m.cover_url, m.is_open, m.prep_time_min,
+            m.min_order, m.rating_avg, m.rating_count,
+            CASE WHEN $3::float8 IS NOT NULL THEN round(haversine_m($3,$4,m.lat,m.lng)) END AS distance_m,
+            -- what the store looks like and sells: up to 3 dish photos, a starting price, whether something is on promotion
+            coalesce((SELECT array_agg(x.image_url) FROM (SELECT image_url FROM products WHERE merchant_id=m.id AND is_available AND image_url IS NOT NULL
+                       ORDER BY (compare_at_price > price) DESC NULLS LAST, created_at LIMIT 3) x), '{}') AS photos,
+            (SELECT min(price) FROM products WHERE merchant_id=m.id AND is_available) AS from_price,
+            EXISTS (SELECT 1 FROM products WHERE merchant_id=m.id AND is_available AND compare_at_price > price) AS has_promo
+       FROM merchants m WHERE m.status='active' AND ($1::merchant_category IS NULL OR m.category=$1)
+        AND ($2::text IS NULL OR m.name ILIKE '%' || $2 || '%' OR m.description ILIKE '%' || $2 || '%'
+             OR EXISTS (SELECT 1 FROM products p WHERE p.merchant_id=m.id AND p.is_available AND (p.name_fr ILIKE '%' || $2 || '%' OR p.name_en ILIKE '%' || $2 || '%')))
+      ORDER BY m.is_open DESC, ${lat !== undefined ? 'distance_m ASC,' : ''} m.rating_avg DESC LIMIT 60`,
     [category || null, q || null, lat ?? null, lng ?? null]);
   res.json({ merchants });
 }));
@@ -106,7 +112,12 @@ router.get('/merchants/:id', validate({ params: z.object({ id: uuid }) }), ah(as
   const merchant = await db.one(`SELECT * FROM merchants WHERE id=$1 AND status='active'`, [req.params.id]);
   if (!merchant) throw notFound('merchant');
   const categories = await db.many('SELECT * FROM product_categories WHERE merchant_id=$1 ORDER BY sort_order', [merchant.id]);
-  const products = await db.many('SELECT * FROM products WHERE merchant_id=$1 AND is_available ORDER BY name_fr', [merchant.id]);
+  // "sold" (last 30 days) lets the app show the popular dishes first
+  const products = await db.many(
+    `SELECT p.*, coalesce(s.sold, 0)::int AS sold FROM products p
+       LEFT JOIN (SELECT i.product_id, sum(i.quantity) AS sold FROM order_items i JOIN orders o ON o.id=i.order_id
+                   WHERE o.merchant_id=$1 AND o.status='delivered' AND o.created_at > now() - interval '30 days' GROUP BY 1) s ON s.product_id=p.id
+      WHERE p.merchant_id=$1 AND p.is_available ORDER BY p.name_fr`, [merchant.id]);
   delete merchant.payout_phone; delete merchant.commission_pct; delete merchant.owner_id;
   res.json({ merchant, categories, products });
 }));

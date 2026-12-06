@@ -82,6 +82,7 @@ const productBody = z.object({
   descriptionFr: z.string().max(500).optional(), descriptionEn: z.string().max(500).optional(),
   price: z.number().int().min(0).max(100000000), imageUrl: z.string().max(500).optional(), isAvailable: z.boolean().optional(),
   stock: z.number().int().min(0).nullable().optional(), options: z.array(z.any()).max(20).optional(),
+  compareAtPrice: z.number().int().min(0).max(100000000).nullable().optional(), // "was" price, shown struck through
 });
 router.get('/products', ah(async (req, res) => {
   res.json({ products: await db.many('SELECT * FROM products WHERE merchant_id=$1 ORDER BY name_fr', [req.merchant.id]) });
@@ -89,10 +90,10 @@ router.get('/products', ah(async (req, res) => {
 router.post('/products', requirePermission('merchant.own.menu'), validate({ body: productBody }), ah(async (req, res) => {
   const b = req.body;
   const p = await db.one(
-    `INSERT INTO products (merchant_id, category_id, name_fr, name_en, description_fr, description_en, price, image_url, is_available, stock, options)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,true),$10,$11) RETURNING *`,
+    `INSERT INTO products (merchant_id, category_id, name_fr, name_en, description_fr, description_en, price, image_url, is_available, stock, options, compare_at_price)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,true),$10,$11,$12) RETURNING *`,
     [req.merchant.id, b.categoryId || null, b.nameFr, b.nameEn, b.descriptionFr || null, b.descriptionEn || null, b.price, b.imageUrl || null,
-      b.isAvailable, b.stock ?? null, JSON.stringify(b.options || [])]);
+      b.isAvailable, b.stock ?? null, JSON.stringify(b.options || []), b.compareAtPrice > b.price ? b.compareAtPrice : null]);
   res.status(201).json({ product: p });
 }));
 router.patch('/products/:id', requirePermission('merchant.own.menu'), validate({ params: idParam, body: productBody.partial() }), ah(async (req, res) => {
@@ -100,13 +101,96 @@ router.patch('/products/:id', requirePermission('merchant.own.menu'), validate({
   const p = await db.one(
     `UPDATE products SET category_id=coalesce($3,category_id), name_fr=coalesce($4,name_fr), name_en=coalesce($5,name_en),
         description_fr=coalesce($6,description_fr), description_en=coalesce($7,description_en), price=coalesce($8,price),
-        image_url=coalesce($9,image_url), is_available=coalesce($10,is_available), stock=CASE WHEN $11::boolean THEN $12 ELSE stock END
+        image_url=coalesce($9,image_url), is_available=coalesce($10,is_available), stock=CASE WHEN $11::boolean THEN $12 ELSE stock END,
+        compare_at_price=CASE WHEN $13::boolean THEN $14 ELSE compare_at_price END
       WHERE id=$1 AND merchant_id=$2 RETURNING *`,
     [req.params.id, req.merchant.id, b.categoryId, b.nameFr, b.nameEn, b.descriptionFr, b.descriptionEn, b.price, b.imageUrl, b.isAvailable,
-      b.stock !== undefined, b.stock ?? null]);
+      b.stock !== undefined, b.stock ?? null, b.compareAtPrice !== undefined, b.compareAtPrice ?? null]);
   if (!p) throw notFound('product');
   res.json({ product: p });
 }));
+// Photo: the portal resizes it in the browser (≤ 800 px) and sends a data URL (≤ 300 KB)
+router.put('/products/:id/image', requirePermission('merchant.own.menu'), validate({
+  params: idParam, body: z.object({ dataUrl: z.string().max(420000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/) }),
+}), ah(async (req, res) => {
+  const owned = await db.one('SELECT id FROM products WHERE id=$1 AND merchant_id=$2', [req.params.id, req.merchant.id]);
+  if (!owned) throw notFound('product');
+  const [, mime, b64] = req.body.dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+  const data = Buffer.from(b64, 'base64');
+  if (data.length > 307200) throw new AppError(413, 'IMAGE_TOO_LARGE', 'Image too large (max 300 KB after resizing)');
+  const isImage = (mime === 'image/jpeg' && data[0] === 0xff && data[1] === 0xd8) || (mime === 'image/png' && data[0] === 0x89 && data[1] === 0x50)
+    || (mime === 'image/webp' && data.slice(8, 12).toString() === 'WEBP');
+  if (!isImage) throw new AppError(400, 'NOT_AN_IMAGE', 'The file is not a valid image');
+  await db.query(
+    `INSERT INTO product_images (product_id, mime, data, bytes) VALUES ($1,$2,$3,$4)
+     ON CONFLICT (product_id) DO UPDATE SET mime=EXCLUDED.mime, data=EXCLUDED.data, bytes=EXCLUDED.bytes, updated_at=now()`,
+    [owned.id, mime, data, data.length]);
+  const url = `${require('../config').publicBaseUrl.replace(/\/$/, '')}/media/products/${owned.id}?v=${Date.now().toString(36)}`;
+  const p = await db.one('UPDATE products SET image_url=$2 WHERE id=$1 RETURNING *', [owned.id, url]);
+  res.json({ product: p });
+}));
+router.delete('/products/:id/image', requirePermission('merchant.own.menu'), validate({ params: idParam }), ah(async (req, res) => {
+  const p = await db.one('UPDATE products SET image_url=NULL WHERE id=$1 AND merchant_id=$2 RETURNING *', [req.params.id, req.merchant.id]);
+  if (!p) throw notFound('product');
+  await db.query('DELETE FROM product_images WHERE product_id=$1', [p.id]);
+  res.json({ product: p });
+}));
+
+// Dashboard: live counts, deliveries on the road, order trends, popular items, recent orders
+router.get('/dashboard', ah(async (req, res) => {
+  const mid = req.merchant.id;
+  const k = await db.one(
+    `SELECT count(*) FILTER (WHERE status IN ('accepted','preparing'))::int AS preparing,
+            count(*) FILTER (WHERE status = 'pending')::int AS pending,
+            count(*) FILTER (WHERE status = 'ready')::int AS ready,
+            count(*) FILTER (WHERE status = 'picked_up')::int AS out,
+            count(*) FILTER (WHERE delivered_at >= date_trunc('day', now()))::int AS delivered_today,
+            count(*) FILTER (WHERE delivered_at >= date_trunc('day', now()) - interval '1 day' AND delivered_at < now() - interval '1 day')::int AS delivered_yday,
+            count(*) FILTER (WHERE accepted_at >= date_trunc('day', now()))::int AS accepted_today,
+            count(*) FILTER (WHERE accepted_at >= date_trunc('day', now()) - interval '1 day' AND accepted_at < now() - interval '1 day')::int AS accepted_yday,
+            count(*) FILTER (WHERE ready_at >= date_trunc('day', now()))::int AS ready_today,
+            count(*) FILTER (WHERE ready_at >= date_trunc('day', now()) - interval '1 day' AND ready_at < now() - interval '1 day')::int AS ready_yday
+       FROM orders WHERE merchant_id=$1 AND created_at > now() - interval '3 days'`, [mid]);
+  const deliveries = await db.many(
+    `SELECT o.id, o.code, o.status, o.delivery_address, o.delivery_lat, o.delivery_lng, du.full_name AS rider_name, d.current_lat AS rider_lat, d.current_lng AS rider_lng
+       FROM orders o LEFT JOIN trips t ON t.id=o.trip_id LEFT JOIN users du ON du.id=t.driver_id LEFT JOIN drivers d ON d.user_id=t.driver_id
+      WHERE o.merchant_id=$1 AND o.status IN ('ready','picked_up') ORDER BY o.ready_at NULLS LAST LIMIT 10`, [mid]);
+  const { distanceM } = require('../lib/landmarks');
+  for (const d of deliveries) {
+    const from = d.rider_lat ? { lat: d.rider_lat, lng: d.rider_lng } : { lat: req.merchant.lat, lng: req.merchant.lng };
+    d.eta_min = Math.max(3, Math.round((distanceM(from, { lat: d.delivery_lat, lng: d.delivery_lng }) * 1.35) / 1000 / 20 * 60) + (d.status === 'ready' ? 5 : 0));
+  }
+  const monthly = await db.many(
+    `SELECT to_char(m, 'YYYY-MM') AS period, coalesce(count(o.id), 0)::int AS orders
+       FROM generate_series(date_trunc('month', now()) - interval '11 months', date_trunc('month', now()), interval '1 month') m
+       LEFT JOIN orders o ON o.merchant_id=$1 AND date_trunc('month', o.created_at)=m AND o.status NOT IN ('rejected','cancelled')
+      GROUP BY m ORDER BY m`, [mid]);
+  const weekly = await db.many(
+    `SELECT to_char(w, 'IYYY-"S"IW') AS period, w::date AS start, coalesce(count(o.id), 0)::int AS orders
+       FROM generate_series(date_trunc('week', now()) - interval '11 weeks', date_trunc('week', now()), interval '1 week') w
+       LEFT JOIN orders o ON o.merchant_id=$1 AND date_trunc('week', o.created_at)=w AND o.status NOT IN ('rejected','cancelled')
+      GROUP BY w ORDER BY w`, [mid]);
+  let popular = await db.many(
+    `SELECT p.*, coalesce(s.sold, 0)::int AS sold FROM products p
+       LEFT JOIN (SELECT i.product_id, sum(i.quantity) AS sold FROM order_items i JOIN orders o ON o.id=i.order_id
+                   WHERE o.merchant_id=$1 AND o.status='delivered' AND o.created_at > now() - interval '30 days' GROUP BY 1) s ON s.product_id=p.id
+      WHERE p.merchant_id=$1 ORDER BY coalesce(s.sold,0) DESC, p.created_at DESC LIMIT 12`, [mid]);
+  const recent = await db.many(
+    `SELECT o.id, o.code, o.status, o.subtotal, o.created_at, u.full_name AS customer_name,
+            coalesce((SELECT json_agg(json_build_object('name', i.name, 'quantity', i.quantity, 'line_total', i.line_total, 'image_url', p.image_url) ORDER BY i.name)
+                        FROM order_items i LEFT JOIN products p ON p.id=i.product_id WHERE i.order_id=o.id), '[]') AS items
+       FROM orders o JOIN users u ON u.id=o.customer_id WHERE o.merchant_id=$1 ORDER BY o.created_at DESC LIMIT 6`, [mid]);
+  const pct = (a, b) => Math.round(((a - b) / Math.max(1, b)) * 1000) / 10;
+  res.json({
+    kpis: {
+      preparing: k.preparing, pending: k.pending, ready: k.ready, out: k.out, delivered: k.delivered_today,
+      preparing_delta: pct(k.accepted_today, k.accepted_yday), out_delta: pct(k.ready_today, k.ready_yday), delivered_delta: pct(k.delivered_today, k.delivered_yday),
+    },
+    deliveries, trends: { monthly, weekly }, popular, recent,
+    store: { lat: req.merchant.lat, lng: req.merchant.lng, name: req.merchant.name },
+  });
+}));
+
 router.delete('/products/:id', requirePermission('merchant.own.menu'), validate({ params: idParam }), ah(async (req, res) => {
   // Soft-hide: products referenced by past orders must remain
   await db.query('UPDATE products SET is_available=false WHERE id=$1 AND merchant_id=$2', [req.params.id, req.merchant.id]);

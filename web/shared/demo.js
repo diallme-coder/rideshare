@@ -64,7 +64,27 @@
     m4: [['Riz local 5kg', 'Local rice 5kg', 60000], ['Huile de palme 1L', 'Palm oil 1L', 25000], ['Eau minérale x6', 'Mineral water x6', 18000], ['Lait en poudre 400g', 'Powdered milk 400g', 35000]],
     m5: [['Fataya (x3)', 'Fataya (x3)', 15000], ['Beignets', 'Doughnuts', 8000]],
   };
-  Object.keys(products).forEach((m) => { products[m] = products[m].map(([fr, en, price], i) => ({ id: `${m}-p${i}`, merchant_id: m, name_fr: fr, name_en: en, price, is_available: true })); });
+  // Demo dish pictures: small drawn plates (data URIs) so the demo shows photos without loading anything
+  const dish = (base, a, b, c, drink) => 'data:image/svg+xml;utf8,' + encodeURIComponent(drink
+    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#FFF4EC"/><path d="M62 40h76l-10 136H72z" fill="#fff" stroke="#E8DCD0" stroke-width="4"/><path d="M68 70h64l-8 100H76z" fill="${base}"/><circle cx="120" cy="52" r="16" fill="${a}"/><rect x="104" y="18" width="6" height="70" rx="3" fill="${b}" transform="rotate(14 107 53)"/></svg>`
+    : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#FFF4EC"/><circle cx="100" cy="104" r="86" fill="#E9E1D8"/><circle cx="100" cy="100" r="84" fill="#fff"/><circle cx="100" cy="100" r="64" fill="#F8F2EC"/><ellipse cx="100" cy="104" rx="54" ry="44" fill="${base}"/><circle cx="82" cy="92" r="16" fill="${a}"/><circle cx="116" cy="88" r="13" fill="${b}"/><circle cx="108" cy="118" r="11" fill="${c}"/><circle cx="76" cy="120" r="7" fill="${b}"/><circle cx="128" cy="110" r="6" fill="${a}"/></svg>`);
+  const DETAILS = {
+    'm1-p0': ['Riz rouge mijoté, poulet doré, légumes', 'Slow-cooked red rice, golden chicken, vegetables', 42000, dish('#E8743B', '#B5542A', '#3BB273', '#FFC542')],
+    'm1-p1': ['Feuilles de manioc, huile rouge, viande', 'Cassava leaves, red palm oil, meat', null, dish('#2E6B3A', '#7A4B2A', '#E8743B', '#3E8E4E')],
+    'm1-p2': ['Poulet mariné citron-oignon, riz blanc', 'Lemon-onion marinated chicken, white rice', 48000, dish('#F6E7C1', '#C98A3A', '#F2C14E', '#7CB342')],
+    'm1-p3': ['Fonio fin, lait caillé sucré', 'Fine fonio with sweet curdled milk', null, dish('#F4EAD5', '#E6D3A8', '#FFFFFF', '#D9C08A')],
+    'm1-p4': ['Fleurs d’hibiscus, menthe, bien frais', 'Hibiscus flowers, mint, served cold', null, dish('#9B1B30', '#3BB273', '#FF4F6D', '', true)],
+    'm1-p5': ['Gingembre frais pressé, citron', 'Fresh pressed ginger, lemon', 10000, dish('#F2C14E', '#FFE08A', '#3BB273', '', true)],
+    'm2-p0': ['Poisson grillé au charbon, banane plantain frite', 'Charcoal-grilled fish, fried plantain', 62000, dish('#E3A64A', '#8C5A2B', '#F2C14E', '#3BB273')],
+    'm2-p1': ['Bœuf mariné aux épices, oignons', 'Spice-marinated beef, onions', null, dish('#8C4A2F', '#5C2E1A', '#E8743B', '#7CB342')],
+    'm2-p2': ['Pommes de terre fraîches, sel, piment', 'Fresh potatoes, salt, chili', null, dish('#F2C14E', '#E0A82E', '#FFD966', '#D94F2B')],
+  };
+  Object.keys(products).forEach((m) => { products[m] = products[m].map(([fr, en, price], i) => {
+    const d = DETAILS[`${m}-p${i}`];
+    return { id: `${m}-p${i}`, merchant_id: m, name_fr: fr, name_en: en, price, is_available: true, description_fr: d?.[0] || null, description_en: d?.[1] || null,
+      compare_at_price: d?.[2] || null, image_url: d?.[3] || null, category_id: m === 'm1' ? (i >= 4 ? 'cat-drinks' : i === 3 ? 'cat-sweet' : 'cat-main') : null };
+  }); });
+  const merchantCategories = [{ id: 'cat-main', name_fr: 'Plats', name_en: 'Mains' }, { id: 'cat-sweet', name_fr: 'Desserts', name_en: 'Desserts' }, { id: 'cat-drinks', name_fr: 'Boissons', name_en: 'Drinks' }];
 
   // Admin dataset
   const drivers = Array.from({ length: 28 }, (_, i) => {
@@ -128,10 +148,10 @@
     .map(([c, n, lat, lng, r], i) => ({ id: i + 1, code: c, name: n, city: i > 4 ? n : 'Conakry', center_lat: lat, center_lng: lng, radius_m: r, is_active: true }));
   const audit = Array.from({ length: 18 }, (_, i) => ({ id: i, actor_name: pick(staff).full_name, action: pick(['driver.approve', 'dispute.resolve', 'payout.review', 'pricing.update', 'user.status', 'promo.create', 'trip.cancel', 'roles.update']), entity_type: pick(['driver', 'dispute', 'payout', 'pricing_rule', 'user', 'promo', 'trip', 'role']), entity_id: Math.floor(rnd() * 1e6).toString(16), created_at: ago(i * 47 + 4), ip: '102.176.' + Math.floor(rnd() * 255) + '.' + Math.floor(rnd() * 255) }));
   const merchantOrders = Array.from({ length: 9 }, (_, i) => {
-    const items = [products.m1[i % 5], products.m1[(i + 2) % 6]].map((p, k) => ({ name: p.name_fr, quantity: 1 + ((i + k) % 2), unit_price: p.price }));
+    const items = [products.m1[i % 5], products.m1[(i + 2) % 6]].map((p, k) => ({ name: p.name_fr, quantity: 1 + ((i + k) % 2), unit_price: p.price, line_total: (1 + ((i + k) % 2)) * p.price, image_url: p.image_url }));
     const subtotal = items.reduce((s, x) => s + x.quantity * x.unit_price, 0);
     return { id: 'ord-' + i, code: code('CMD'), status: ['pending', 'pending', 'accepted', 'preparing', 'preparing', 'ready', 'picked_up', 'delivered', 'delivered'][i], customer_name: name(), customer_phone: '+22462' + (2000000 + i * 1371), items,
-      subtotal, delivery_fee: 8000, total: subtotal + 8000, payment_method: pick(['cash', 'orange_money', 'mtn_momo']), payment_status: 'succeeded', delivery_address: pick(PLACES).name, created_at: ago(i * 11 + 2), rider_name: i >= 5 ? name() : null, notes: i === 1 ? 'Sans piment svp' : null };
+      subtotal, delivery_fee: 8000, total: subtotal + 8000, delivery_lat: 9.548 + Math.sin(i * 1.7) * 0.022, delivery_lng: -13.6745 + Math.cos(i * 1.3) * 0.025, payment_method: pick(['cash', 'orange_money', 'mtn_momo']), payment_status: 'succeeded', delivery_address: pick(PLACES).name, created_at: ago(i * 11 + 2), rider_name: i >= 5 ? name() : null, notes: i === 1 ? 'Sans piment svp' : null };
   });
   const days = (n) => Array.from({ length: n }, (_, i) => new Date(Date.now() - (n - 1 - i) * 864e5).toISOString().slice(0, 10));
 
@@ -238,8 +258,21 @@
   R('PATCH', '/me/places/:id', (b, _q, p) => { const pl = savedPlaces.find((x) => x.id === p.id); if (pl) Object.assign(pl, b); return { place: pl }; });
   R('DELETE', '/me/places/:id', (_b, _q, p) => { const i = savedPlaces.findIndex((x) => x.id === p.id); if (i >= 0) savedPlaces.splice(i, 1); return { ok: true }; });
   R('POST', '/payments/top-up', () => ({ payment: { id: 'pay-demo', status: 'processing' }, action: { type: 'approve_on_phone' } }));
-  R('GET', '/merchants', (_b, q) => ({ merchants: merchants.filter((m) => !q.get('category') || m.category === q.get('category')) }));
-  R('GET', '/merchants/:id', (_b, _q, p) => ({ merchant: merchants.find((m) => m.id === p.id), products: products[p.id] || [], categories: [] }));
+  const storeView = (m) => {
+    const ps = (products[m.id] || []).filter((x) => x.is_available);
+    return { ...m, min_order: m.min_order ?? 15000, photos: ps.filter((x) => x.image_url).sort((a, b) => (b.compare_at_price > b.price) - (a.compare_at_price > a.price)).slice(0, 3).map((x) => x.image_url),
+      from_price: ps.length ? Math.min(...ps.map((x) => x.price)) : null, has_promo: ps.some((x) => x.compare_at_price > x.price) };
+  };
+  R('GET', '/merchants', (_b, q) => {
+    const term = (q.get('q') || '').toLowerCase();
+    return { merchants: merchants.filter((m) => (!q.get('category') || m.category === q.get('category'))
+      && (!term || (m.name + ' ' + m.description).toLowerCase().includes(term) || (products[m.id] || []).some((x) => (x.name_fr + ' ' + x.name_en).toLowerCase().includes(term)))).map(storeView) };
+  });
+  R('GET', '/merchants/:id', (_b, _q, p) => {
+    const sold = [168, 121, 96, 54, 142, 77];
+    return { merchant: storeView(merchants.find((m) => m.id === p.id)), products: (products[p.id] || []).filter((x) => x.is_available).map((x, i) => ({ ...x, sold: p.id === 'm1' ? sold[i] ?? 0 : 10 })),
+      categories: p.id === 'm1' ? merchantCategories : [] };
+  });
   R('POST', '/orders/quote', (b) => { const sub = b.items.reduce((s, it) => s + (Object.values(products).flat().find((p) => p.id === it.productId)?.price || 0) * it.quantity, 0); return { subtotal: sub, deliveryFee: 8000, serviceFee: sub < 30000 ? 2000 : 0, total: sub + 8000 + (sub < 30000 ? 2000 : 0), etaMin: 35 }; });
   R('POST', '/orders', () => ({ order: { id: 'ord-demo', code: code('CMD'), status: 'pending' }, action: { type: 'none' } }));
   R('POST', '/disputes', (b) => {
@@ -291,9 +324,35 @@
     return { order: o, items: o.items, complaints: merchantOrders.indexOf(o) === 5 ? [{ ...orderComplaint, side: 'involved', can_reply: true, messages: orderComplaint.messages.map((m) => ({ ...m, mine: m.by === 'involved' })) }] : [] };
   });
   R('POST', '/merchant/orders/:id/status', (b, _q, p) => { const o = merchantOrders.find((x) => x.id === p.id); if (o) o.status = b.status; return { order: o }; });
-  R('GET', '/merchant/products', () => ({ products: products.m1.map((p, i) => ({ ...p, stock: i === 2 ? 4 : null })) }));
-  R('POST', '/merchant/products', (b) => { const p = { id: id(), name_fr: b.nameFr, name_en: b.nameEn, price: b.price, is_available: true }; products.m1.push(p); return { product: p }; });
-  R('PATCH', '/merchant/products/:id', (b, _q, p) => { const x = products.m1.find((y) => y.id === p.id); if (x && b.isAvailable !== undefined) x.is_available = b.isAvailable; if (x && b.price) x.price = b.price; return { product: x }; });
+  products.m1[2].stock = 4;
+  const applyProduct = (x, b) => {
+    const map = { nameFr: 'name_fr', nameEn: 'name_en', descriptionFr: 'description_fr', descriptionEn: 'description_en', price: 'price', compareAtPrice: 'compare_at_price', stock: 'stock', categoryId: 'category_id', isAvailable: 'is_available' };
+    Object.entries(map).forEach(([k, col]) => { if (b[k] !== undefined) x[col] = b[k]; });
+    return x;
+  };
+  R('GET', '/merchant/categories', () => ({ categories: merchantCategories }));
+  R('GET', '/merchant/products', () => ({ products: products.m1 }));
+  R('POST', '/merchant/products', (b) => { const p = applyProduct({ id: id(), merchant_id: 'm1', is_available: true, stock: null, image_url: null, compare_at_price: null }, b); products.m1.push(p); return { product: p }; });
+  R('PATCH', '/merchant/products/:id', (b, _q, p) => ({ product: applyProduct(products.m1.find((y) => y.id === p.id) || {}, b) }));
+  R('DELETE', '/merchant/products/:id', (_b, _q, p) => { products.m1 = products.m1.filter((y) => y.id !== p.id); return { ok: true }; });
+  R('PUT', '/merchant/products/:id/image', (b, _q, p) => { const x = products.m1.find((y) => y.id === p.id); if (x) x.image_url = b.dataUrl; return { product: x }; });
+  R('DELETE', '/merchant/products/:id/image', (_b, _q, p) => { const x = products.m1.find((y) => y.id === p.id); if (x) x.image_url = null; return { product: x }; });
+  R('GET', '/merchant/dashboard', () => {
+    const n = (st) => merchantOrders.filter((o) => st.includes(o.status)).length;
+    const month = (k) => { const d = new Date(); d.setMonth(d.getMonth() - k); return d.toISOString().slice(0, 7); };
+    const week = (k) => new Date(Date.now() - k * 7 * 864e5).toISOString().slice(0, 10);
+    const sold = [168, 121, 96, 54, 142, 77];
+    return {
+      kpis: { preparing: n(['accepted', 'preparing']) + 5, pending: n(['pending']), ready: n(['ready']), out: n(['picked_up']) + 10, delivered: n(['delivered']) + 26, preparing_delta: 12.5, out_delta: 8.2, delivered_delta: 38.1 },
+      deliveries: merchantOrders.filter((o) => ['ready', 'picked_up'].includes(o.status)).map((o, i) => ({ id: o.id, code: o.code, status: o.status, delivery_address: o.delivery_address, delivery_lat: o.delivery_lat, delivery_lng: o.delivery_lng,
+        rider_name: o.rider_name, rider_lat: o.status === 'picked_up' ? 9.548 + (o.delivery_lat - 9.548) * 0.45 : null, rider_lng: o.status === 'picked_up' ? -13.6745 + (o.delivery_lng + 13.6745) * 0.45 : null, eta_min: 18 - i * 4 })),
+      trends: { monthly: Array.from({ length: 12 }, (_, i) => ({ period: month(11 - i), orders: [132, 148, 171, 160, 189, 214, 198, 225, 240, 231, 262, 276][i] })),
+        weekly: Array.from({ length: 12 }, (_, i) => ({ period: 'S' + (i + 1), start: week(11 - i), orders: [48, 52, 57, 50, 61, 66, 59, 63, 70, 68, 72, 69][i] })) },
+      popular: products.m1.map((p, i) => ({ ...p, sold: sold[i] ?? 0 })).sort((a, b) => b.sold - a.sold),
+      recent: merchantOrders.slice(0, 6),
+      store: { lat: 9.548, lng: -13.6745, name: merchants[0].name },
+    };
+  });
   R('GET', '/merchant/analytics', () => ({ summary: { orders: 486, delivered: 451, lost: 12, sales: 15820000, avg_prep_min: 17.4, rating: 4.8, ratingCount: 412 },
     daily: days(30).map((d, i) => ({ day: d, orders: 10 + Math.round(8 * Math.sin(i / 3) + rnd() * 6), sales: r500(400000 + rnd() * 500000 + 150000 * Math.sin(i / 3)) })),
     topProducts: products.m1.slice(0, 5).map((p, i) => ({ name: p.name_fr, qty: 220 - i * 37, revenue: (220 - i * 37) * p.price })),

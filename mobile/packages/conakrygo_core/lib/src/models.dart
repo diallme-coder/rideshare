@@ -138,6 +138,13 @@ class Merchant {
   bool get isOpen => raw['is_open'] as bool? ?? false;
   num get rating => raw['rating_avg'] as num? ?? 5;
   int get prepTimeMin => (raw['prep_time_min'] as num? ?? 20).toInt();
+  int get ratingCount => (raw['rating_count'] as num? ?? 0).toInt();
+  String get landmark => raw['landmark'] as String? ?? raw['address'] as String? ?? '';
+  int get minOrder => (raw['min_order'] as num? ?? 0).toInt();
+  int? get fromPrice => (raw['from_price'] as num?)?.toInt();
+  bool get hasPromo => raw['has_promo'] as bool? ?? false;
+  /// Up to 3 dish photos, used as the store's cover.
+  List<String> get photos => [for (final x in (raw['photos'] as List? ?? const [])) if (x is String) x];
 }
 
 class Product {
@@ -146,4 +153,15 @@ class Product {
   String get id => raw['id'] as String;
   String name(String lang) => (lang == 'en' ? raw['name_en'] : raw['name_fr']) as String;
   int get price => (raw['price'] as num).toInt();
+  String? description(String lang) => (lang == 'en' ? raw['description_en'] : raw['description_fr']) as String?;
+  String? get imageUrl => raw['image_url'] as String?;
+  String? get categoryId => raw['category_id'] as String?;
+  int get sold => (raw['sold'] as num? ?? 0).toInt();
+  /// Discount in percent when a "was" price is set, else 0.
+  int get offPercent => compareAtPrice == null ? 0 : ((1 - price / compareAtPrice!) * 100).round();
+  /// "Was" price shown struck through when higher than [price].
+  int? get compareAtPrice {
+    final v = (raw['compare_at_price'] as num?)?.toInt();
+    return v != null && v > price ? v : null;
+  }
 }

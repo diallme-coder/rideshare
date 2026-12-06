@@ -30,7 +30,7 @@
   }
   const kpi = (labelTxt, value, extra = '', cls = '') => `<div class="kpi ${cls}"><div class="label">${esc(labelTxt)}</div><div class="value num">${value}</div>${extra}</div>`;
 
-  function start({ brand, nav, login = 'password', home }) {
+  function start({ brand, nav, login = 'password', home, layout = 'sidebar' }) {
     const app = document.getElementById('app');
     const session = () => CG.session();
 
@@ -82,6 +82,7 @@
       const current = items.find((n) => n.id === id) || items.find((n) => n.id === home) || items[0];
       const u = session()?.user;
       if (!u) return renderLogin();
+      if (layout === 'topnav') return renderTopnav(items, current, args, u);
       app.innerHTML = `<div class="console">
         <aside class="sidebar"><div class="brand">${logo(30, true)}</div>
           ${nav.map((n) => n.section ? `<div class="section">${esc(n.section)}</div>` : allowed(n) ? `<a href="#/${n.id}" class="${n === current ? 'active' : ''}">${icons[n.icon] || ''}<span>${esc(n.label)}</span>${n.count ? `<span class="count" data-count="${n.id}"></span>` : ''}</a>` : '').join('')}
@@ -98,6 +99,30 @@
       try { await current.render(page, ...args); } catch (err) { console.error(err); page.innerHTML = `<div class="card empty">${esc(err.message)}</div>`; }
       nav.filter((n) => n.count).forEach(async (n) => { try { const c = await n.count(); const el = $(`[data-count="${n.id}"]`); if (el) { el.textContent = c; el.style.display = c ? '' : 'none'; } } catch { /* ignore */ } });
     }
+    // Top menu + icon rail (merchant portal). Pages can hide the title with `title: false`.
+    async function renderTopnav(items, current, args, u) {
+      const pill = (n) => `<a href="#/${n.id}" class="mp-tab ${n === current ? 'active' : ''}">${icons[n.icon] || ''}<span>${esc(n.label)}</span>${n.count ? `<span class="count" data-count="${n.id}"></span>` : ''}</a>`;
+      app.innerHTML = `<div class="mp">
+        <aside class="mp-rail"><a class="mp-brandmark" href="#/" title="ConakryGo"><img src="/shared/icon.svg" alt="ConakryGo"></a>
+          ${items.map((n) => `<a href="#/${n.id}" class="mp-ic ${n === current ? 'active' : ''}" title="${esc(n.label)}" aria-label="${esc(n.label)}">${icons[n.icon] || ''}</a>`).join('')}
+          <span class="grow"></span><button class="mp-ic" id="logout" title="${t('logout')}" aria-label="${t('logout')}">${icons.logout}</button></aside>
+        <div class="mp-main">
+          <header class="mp-top"><div class="mp-brand">${logo(26)}<span class="mp-brand-name">${esc(brand)}</span></div>
+            <nav class="mp-tabs">${items.map(pill).join('')}</nav>
+            <div class="mp-actions"><div class="seg"><button data-l="fr" class="${state.lang === 'fr' ? 'active' : ''}">FR</button><button data-l="en" class="${state.lang === 'en' ? 'active' : ''}">EN</button></div>
+              ${state.demo ? `<span class="badge amber">${t('demo_mode')}</span>` : ''}
+              <div class="mp-user">${avatar(u.fullName, 'sm')}<div class="mp-user-txt"><b>${esc(u.fullName)}</b><span>${esc(u.jobTitle ? CG.jobTitleName(u.jobTitle) : CG.roleName(u.role || ''))}</span></div></div>
+              <button class="mp-ic mp-logout-m" id="logout2" title="${t('logout')}" aria-label="${t('logout')}">${icons.logout}</button></div></header>
+          ${current.title === false ? '' : `<div class="mp-head"><h1>${esc(current.label)}</h1></div>`}
+          <div id="page" class="mp-page"></div></div></div>`;
+      ['#logout', '#logout2'].forEach((sel) => $(sel).addEventListener('click', () => { CG.setSession(null); CG.store.del('demo'); location.hash = ''; location.reload(); }));
+      $$('.mp-actions .seg button').forEach((b) => b.addEventListener('click', () => { CG.setLang(b.dataset.l); route(); }));
+      const page = $('#page');
+      page.innerHTML = '<div class="empty">…</div>';
+      try { await current.render(page, ...args); } catch (err) { console.error(err); page.innerHTML = `<div class="card empty">${esc(err.message)}</div>`; }
+      nav.filter((n) => n.count).forEach(async (n) => { try { const c = await n.count(); $$(`[data-count="${n.id}"]`).forEach((el) => { el.textContent = c; el.style.display = c ? '' : 'none'; }); } catch { /* ignore */ } });
+    }
+
     document.addEventListener('DOMContentLoaded', boot);
     return { route, perms: () => perms };
   }
