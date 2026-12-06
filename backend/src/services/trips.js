@@ -234,7 +234,8 @@ async function transition(tripId, to, user, extra = {}) {
            VALUES ($1,$2,'cash',$3,'succeeded',$4, now()) ON CONFLICT (idempotency_key) DO NOTHING`,
           [tripId, updated.customer_id, Number(updated.final_fare) + Number(updated.tip), `cash:${tripId}`]);
         await client.query(`UPDATE trips SET payment_status='succeeded' WHERE id=$1`, [tripId]);
-        await ledger.settleTrip(client, { ...updated, payment_status: 'succeeded' });
+        updated.payment_status = 'succeeded';
+        await ledger.settleTrip(client, updated);
       } else if (updated.payment_status === 'succeeded') {
         // Prepaid (e.g. food order delivery leg or wallet pre-payment): settle now
         await ledger.settleTrip(client, updated);
