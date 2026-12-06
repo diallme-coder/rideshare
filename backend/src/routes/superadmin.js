@@ -90,7 +90,7 @@ router.post('/staff', requirePermission('roles.manage'), validate({
   }
   await audit(req, 'staff.create', 'user', u.id, null, { role: u.role, jobTitle: u.job_title, extra: preset?.extra || [] });
   const application = await approvals.submit({ accountType: 'staff', userId: u.id, createdBy: req.user.id });
-  const fresh = await db.one('SELECT id, full_name, phone, email, role, status FROM users WHERE id=$1', [u.id]);
+  const fresh = await db.one('SELECT id, full_name, phone, email, role, status, job_title FROM users WHERE id=$1', [u.id]);
   res.status(201).json({ staff: fresh, application: { id: application.id, reference: application.reference, status: application.status } });
 }));
 
