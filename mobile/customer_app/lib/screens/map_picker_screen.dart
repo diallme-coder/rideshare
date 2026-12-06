@@ -117,8 +117,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         Expanded(
           child: Stack(alignment: Alignment.center, children: [
             GoogleMap(
-              initialCameraPosition: CameraPosition(target: _center, zoom: 17),
-              style: CGTheme.mapStyle,
+              initialCameraPosition: CameraPosition(target: _center, zoom: 16),
+              style: CGTheme.pickerMapStyle,
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
               mapToolbarEnabled: false,

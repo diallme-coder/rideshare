@@ -74,4 +74,15 @@ class CGTheme {
 {"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#F6D27A"}]},{"featureType":"transit","stylers":[{"visibility":"off"}]},
 {"featureType":"water","elementType":"geometry","stylers":[{"color":"#CFE3EE"}]}]
 ''';
+
+  /// Address picker: same look, but places (mosques, schools, markets, pharmacies) stay visible,
+  /// since that is how people find a spot in Conakry.
+  static const pickerMapStyle = '''
+[{"elementType":"geometry","stylers":[{"color":"#EEF1EC"}]},
+{"elementType":"labels.text.fill","stylers":[{"color":"#6E7C74"}]},{"elementType":"labels.text.stroke","stylers":[{"color":"#F5F7F4"}]},
+{"featureType":"poi.park","elementType":"geometry","stylers":[{"color":"#D7EBDD"}]},
+{"featureType":"road","elementType":"geometry","stylers":[{"color":"#FFFFFF"}]},{"featureType":"road.arterial","elementType":"geometry","stylers":[{"color":"#FBE9B7"}]},
+{"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#F6D27A"}]},{"featureType":"transit","stylers":[{"visibility":"off"}]},
+{"featureType":"water","elementType":"geometry","stylers":[{"color":"#CFE3EE"}]}]
+''';
 }

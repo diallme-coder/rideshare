@@ -274,7 +274,9 @@
     const maps = await loadGoogleMaps();
     if (!maps) return null;
     el.innerHTML = '';
-    const map = new maps.Map(el, { center, zoom: 17, disableDefaultUI: true, zoomControl: true, styles: MAP_STYLE, gestureHandling: 'greedy', clickableIcons: false });
+    // Unlike the booking map, the picker shows places (mosques, schools, markets, pharmacies): they are how people find a spot
+    const styles = MAP_STYLE.filter((r) => r.featureType !== 'poi' && r.elementType !== 'labels.icon');
+    const map = new maps.Map(el, { center, zoom: 16, disableDefaultUI: true, zoomControl: true, styles, gestureHandling: 'greedy', clickableIcons: false });
     map.addListener('dragstart', () => onMove?.());
     map.addListener('zoom_changed', () => onMove?.());
     map.addListener('idle', () => { const c = map.getCenter(); onIdle?.({ lat: c.lat(), lng: c.lng() }); });
