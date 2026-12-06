@@ -2,7 +2,7 @@
 
 const express = require('express');
 const db = require('../db');
-const { ah, notFound } = require('../lib/errors');
+const { ah, notFound, AppError } = require('../lib/errors');
 const { validate } = require('../middleware/common');
 const { authenticate, invalidatePrincipal } = require('../middleware/auth');
 const { z, idParam, pagination } = require('./schemas');
@@ -51,19 +51,70 @@ router.delete('/devices', validate({ body: z.object({ fcmToken: z.string() }) })
   res.json({ ok: true });
 }));
 
-// Saved places
+// Saved places: one "home" and one "work" slot per customer (renameable) plus any number of "other" places
+const PLACE_ORDER = "CASE kind WHEN 'home' THEN 0 WHEN 'work' THEN 1 ELSE 2 END, created_at";
+const MAX_OTHER_PLACES = 20;
+const DEFAULT_PLACE_LABEL = { home: { fr: 'Maison', en: 'Home' }, work: { fr: 'Bureau', en: 'Work' } };
+const placeLabel = z.string().trim().min(1).max(40);
+
 router.get('/places', ah(async (req, res) => {
-  res.json({ places: await db.many('SELECT * FROM saved_places WHERE user_id=$1 ORDER BY created_at', [req.user.id]) });
+  res.json({ places: await db.many(`SELECT * FROM saved_places WHERE user_id=$1 ORDER BY ${PLACE_ORDER}`, [req.user.id]) });
 }));
+
+// Home/work: sets (or replaces) that slot's address, keeping a name the customer already chose.
 router.post('/places', validate({
-  body: z.object({ label: z.string().min(1).max(40), address: z.string().min(1).max(300), landmark: z.string().max(200).optional(), lat: z.number(), lng: z.number() }),
+  body: z.object({
+    kind: z.enum(['home', 'work', 'other']).default('other'),
+    label: placeLabel.optional(),
+    address: z.string().trim().min(1).max(300),
+    landmark: z.string().max(200).optional(),
+    lat: z.number().min(-90).max(90),
+    lng: z.number().min(-180).max(180),
+  }),
+}), ah(async (req, res) => {
+  const b = req.body;
+  const lang = req.user.language === 'en' ? 'en' : 'fr';
+  if (b.kind === 'other') {
+    const { n } = await db.one(`SELECT count(*)::int AS n FROM saved_places WHERE user_id=$1 AND kind='other'`, [req.user.id]);
+    if (n >= MAX_OTHER_PLACES) throw new AppError(409, 'TOO_MANY_PLACES', `At most ${MAX_OTHER_PLACES} saved places`);
+    const place = await db.one(
+      `INSERT INTO saved_places (user_id, kind, label, address, landmark, lat, lng) VALUES ($1,'other',$2,$3,$4,$5,$6) RETURNING *`,
+      [req.user.id, b.label || b.address.slice(0, 40), b.address, b.landmark || null, b.lat, b.lng]);
+    return res.status(201).json({ place });
+  }
+  const place = await db.one(
+    `INSERT INTO saved_places (user_id, kind, label, address, landmark, lat, lng) VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (user_id, kind) WHERE kind IN ('home','work') DO UPDATE
+       SET address=EXCLUDED.address, landmark=EXCLUDED.landmark, lat=EXCLUDED.lat, lng=EXCLUDED.lng, updated_at=now(),
+           label=COALESCE($8, saved_places.label)
+     RETURNING *`,
+    [req.user.id, b.kind, b.label || DEFAULT_PLACE_LABEL[b.kind][lang], b.address, b.landmark || null, b.lat, b.lng, b.label || null]);
+  res.status(201).json({ place });
+}));
+
+// Rename and/or move a place (any kind)
+router.patch('/places/:id', validate({
+  params: idParam,
+  body: z.object({
+    label: placeLabel.optional(),
+    address: z.string().trim().min(1).max(300).optional(),
+    landmark: z.string().max(200).nullable().optional(),
+    lat: z.number().min(-90).max(90).optional(),
+    lng: z.number().min(-180).max(180).optional(),
+  }).refine((b) => Object.keys(b).length > 0, 'Nothing to update')
+    .refine((b) => (b.lat === undefined) === (b.lng === undefined), 'lat and lng go together')
+    .refine((b) => b.address === undefined || b.lat !== undefined, 'A new address needs lat and lng'),
 }), ah(async (req, res) => {
   const b = req.body;
   const place = await db.one(
-    'INSERT INTO saved_places (user_id, label, address, landmark, lat, lng) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
-    [req.user.id, b.label, b.address, b.landmark || null, b.lat, b.lng]);
-  res.status(201).json({ place });
+    `UPDATE saved_places SET label=COALESCE($3,label), address=COALESCE($4,address),
+       landmark=CASE WHEN $5::boolean THEN $6 ELSE landmark END, lat=COALESCE($7,lat), lng=COALESCE($8,lng), updated_at=now()
+     WHERE id=$1 AND user_id=$2 RETURNING *`,
+    [req.params.id, req.user.id, b.label ?? null, b.address ?? null, b.landmark !== undefined, b.landmark ?? null, b.lat ?? null, b.lng ?? null]);
+  if (!place) throw notFound('place');
+  res.json({ place });
 }));
+
 router.delete('/places/:id', validate({ params: idParam }), ah(async (req, res) => {
   await db.query('DELETE FROM saved_places WHERE id=$1 AND user_id=$2', [req.params.id, req.user.id]);
   res.json({ ok: true });

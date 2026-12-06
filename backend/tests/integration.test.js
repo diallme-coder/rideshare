@@ -33,6 +33,43 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
   const pickup = { lat: 9.5375, lng: -13.6775, address: 'Dixinn, Conakry', landmark: 'Université Gamal' };
   const dropoff = { lat: 9.5880, lng: -13.6450, address: 'Bambeto, Ratoma' };
 
+  await t.test('saved places: home and work slots, rename, move, other places', async () => {
+    const c = await otpLogin('+224622777001', 'customer', 'Places Tester');
+    const tok = c.accessToken;
+    // Home: first save uses the default name, a second save moves it and keeps a single home
+    let r = await api('post', '/me/places', tok).send({ kind: 'home', address: 'Kipé, Ratoma', lat: 9.596, lng: -13.655 });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.place.label, 'Maison');
+    const homeId = r.body.place.id;
+    r = await api('patch', `/me/places/${homeId}`, tok).send({ label: 'Chez maman' });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.place.label, 'Chez maman');
+    r = await api('post', '/me/places', tok).send({ kind: 'home', address: 'Lambanyi, Ratoma', lat: 9.64, lng: -13.62 });
+    assert.equal(r.body.place.id, homeId, 'home is replaced, not duplicated');
+    assert.equal(r.body.place.label, 'Chez maman', 'a chosen name survives an address change');
+    assert.equal(r.body.place.address, 'Lambanyi, Ratoma');
+    // Work and another place; listing order is home, work, others
+    r = await api('post', '/me/places', tok).send({ kind: 'work', label: 'Ministère', address: 'Kaloum', lat: 9.509, lng: -13.712 });
+    assert.equal(r.body.place.label, 'Ministère');
+    r = await api('post', '/me/places', tok).send({ label: 'Marché Madina', address: 'Madina, Matam', lat: 9.55, lng: -13.66 });
+    assert.equal(r.body.place.kind, 'other');
+    const otherId = r.body.place.id;
+    r = await api('patch', `/me/places/${otherId}`, tok).send({ address: 'Madina centre', lat: 9.551, lng: -13.661 });
+    assert.equal(r.body.place.address, 'Madina centre');
+    assert.equal(r.body.place.label, 'Marché Madina');
+    const list = (await api('get', '/me/places', tok)).body.places;
+    assert.deepEqual(list.map((p) => p.kind), ['home', 'work', 'other']);
+    // Invalid edits and someone else's place
+    assert.equal((await api('patch', `/me/places/${otherId}`, tok).send({ address: 'No coordinates' })).status, 400);
+    assert.equal((await api('patch', `/me/places/${otherId}`, tok).send({})).status, 400);
+    const other = await otpLogin('+224622777002', 'customer', 'Someone Else');
+    assert.equal((await api('patch', `/me/places/${homeId}`, other.accessToken).send({ label: 'Mine' })).status, 404);
+    // Removing home frees the slot
+    await api('delete', `/me/places/${homeId}`, tok);
+    r = await api('post', '/me/places', tok).send({ kind: 'home', address: 'Kipé', lat: 9.596, lng: -13.655 });
+    assert.notEqual(r.body.place.id, homeId);
+  });
+
   await t.test('demo accounts sign in with the shared demo password', async () => {
     const { ACCOUNTS } = require('../scripts/demo-accounts');
     if (process.env.DEMO_PASSWORD !== 'demo') return;

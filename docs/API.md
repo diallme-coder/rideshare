@@ -87,9 +87,10 @@ English: TAXI Kipe TO Airport TOMORROW 7:15 · YES · NO · STATUS · CANCEL · 
 | `PATCH` | `/me` |  |  |
 | `POST` | `/me/devices` |  |  |
 | `DELETE` | `/me/devices` |  |  |
-| `GET` | `/me/places` |  |  |
-| `POST` | `/me/places` |  |  |
-| `DELETE` | `/me/places/:id` |  |  |
+| `GET` | `/me/places` |  | Home first, then work, then other places |
+| `POST` | `/me/places` |  | `kind` = `home`, `work` or `other` (default). Home and work are single slots: posting again moves them and keeps a custom name |
+| `PATCH` | `/me/places/:id` |  | Rename (`label`) and/or move (`address` + `lat` + `lng`, optional `landmark`) |
+| `DELETE` | `/me/places/:id` |  | Clears a home/work slot or removes another place |
 | `GET` | `/me/emergency-contacts` |  |  |
 | `POST` | `/me/emergency-contacts` |  |  |
 | `DELETE` | `/me/emergency-contacts/:id` |  |  |

@@ -58,6 +58,12 @@ BEGIN
 
   INSERT INTO users (phone, full_name, role, language) VALUES ('+224622100001', 'Aïssatou Bah', 'customer', 'fr')
     ON CONFLICT (phone) DO NOTHING;
+  INSERT INTO saved_places (user_id, kind, label, address, landmark, lat, lng)
+    SELECT u.id, v.kind, v.label, v.address, v.landmark, v.lat, v.lng
+      FROM users u, (VALUES ('home', 'Maison', 'Kipé, Ratoma', 'Près du carrefour Kipé', 9.5960, -13.6550),
+                            ('work', 'Bureau', 'Almamya, Kaloum', 'Face à la BCRG', 9.5092, -13.7122)) AS v(kind, label, address, landmark, lat, lng)
+     WHERE u.phone = '+224622100001'
+    ON CONFLICT (user_id, kind) WHERE kind IN ('home', 'work') DO NOTHING;
 
   INSERT INTO users (phone, full_name, role, language, status) VALUES ('+224622200001', 'Mamadou Diallo', 'driver', 'fr', 'active')
     ON CONFLICT (phone) DO NOTHING RETURNING id INTO v_driver;
