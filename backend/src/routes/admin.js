@@ -116,7 +116,9 @@ router.get('/drivers/:id', requirePermission('drivers.read'), validate({ params:
     db.many('SELECT stars, tags, comment, created_at FROM ratings WHERE ratee_user=$1 ORDER BY created_at DESC LIMIT 20', [req.params.id]),
     db.one('SELECT balance FROM wallets WHERE owner_user=$1', [req.params.id]),
   ]);
-  res.json({ driver, vehicles, documents, recentTrips, ratings, wallet: wallet || { balance: 0 } });
+  const application = await db.one(
+    `SELECT id, reference, status, current_step FROM applications WHERE account_type='driver' AND user_id=$1 ORDER BY submitted_at DESC LIMIT 1`, [req.params.id]);
+  res.json({ driver, vehicles, documents, recentTrips, ratings, wallet: wallet || { balance: 0 }, application });
 }));
 
 // Short-lived signed URL to view a private document (never exposed publicly)
@@ -183,7 +185,8 @@ router.post('/drivers/:id/reinstate', requirePermission('drivers.suspend'), vali
 router.get('/merchants', requirePermission('merchants.read'), validate({ query: pagination.extend({ status: z.string().optional() }) }), ah(async (req, res) => {
   res.json({ merchants: await db.many(
     `SELECT m.*, u.full_name AS owner_name, u.phone AS owner_phone,
-            (SELECT count(*) FROM orders o WHERE o.merchant_id=m.id AND o.created_at > now()-interval '30 days')::int AS orders_30d
+            (SELECT count(*) FROM orders o WHERE o.merchant_id=m.id AND o.created_at > now()-interval '30 days')::int AS orders_30d,
+            (SELECT a.id FROM applications a WHERE a.merchant_id=m.id AND a.status IN ('in_review','info_requested') LIMIT 1) AS application_id
        FROM merchants m JOIN users u ON u.id=m.owner_id WHERE ($1::account_status IS NULL OR m.status=$1)
       ORDER BY (m.status='pending') DESC, m.created_at DESC LIMIT $2 OFFSET $3`, [req.query.status || null, req.query.limit, req.query.offset]) });
 }));

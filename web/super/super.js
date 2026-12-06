@@ -4,7 +4,7 @@
   const { money, esc, api, toast, modal, $, $$, avatar, icons } = CG;
   const { table, kpi, badge, SERVICE, en } = CGConsole;
   const L = (fr, e) => (en() ? e : fr);
-  const ROLE_LABEL = { support_agent: L('Support', 'Support'), call_center_agent: L('Centre d\'appels', 'Call center'), finance: 'Finance', admin: 'Admin', super_admin: 'Super admin',
+  const ROLE_LABEL = { support_agent: L('Support', 'Support'), call_center_agent: L('Centre d\'appels', 'Call center'), finance: 'Finance', legal: L('Juridique', 'Legal'), admin: 'Admin', super_admin: 'Super admin',
     merchant_owner: L('Marchand', 'Merchant'), merchant_staff: L('Employé marchand', 'Merchant staff'), driver: L('Chauffeur', 'Driver'), customer: L('Client', 'Customer') };
 
   async function roles(el) {
@@ -31,20 +31,33 @@
     const r = await api('GET', '/super/staff');
     const tb = table(r.staff, [
       { label: L('Membre', 'Member'), render: (s) => `<div class="row">${avatar(s.full_name, 'sm')}<div><b>${esc(s.full_name)}</b><div class="tiny muted">${esc(s.email || '')}</div></div></div>` },
-      { label: L('Rôle', 'Role'), render: (s) => `<select class="input" data-role="${s.id}" style="padding:6px 10px;width:auto">${['support_agent', 'call_center_agent', 'finance', 'admin', 'super_admin'].map((x) => `<option value="${x}" ${x === s.role ? 'selected' : ''}>${ROLE_LABEL[x]}</option>`).join('')}</select>` },
+      { label: L('Rôle', 'Role'), render: (s) => `<select class="input" data-role="${s.id}" style="padding:6px 10px;width:auto">${['support_agent', 'call_center_agent', 'finance', 'legal', 'admin', 'super_admin'].map((x) => `<option value="${x}" ${x === s.role ? 'selected' : ''}>${ROLE_LABEL[x]}</option>`).join('')}</select>` },
       { label: L('Dernière connexion', 'Last login'), render: (s) => s.last_login_at ? `${CG.date(s.last_login_at)} ${CG.time(s.last_login_at)}` : '—' },
       { label: L('Statut', 'Status'), render: (s) => badge(s.status) },
-      { label: '', render: (s) => `<button class="btn xs outline" data-toggle="${s.id}" data-st="${s.status}">${s.status === 'active' ? L('Suspendre', 'Suspend') : L('Réactiver', 'Reactivate')}</button>` },
+      { label: '', render: (s) => (s.status === 'pending' ? `<a class="btn xs" href="/admin/#/approvals/open/staff">${L('En approbation', 'In approval')} →</a>`
+        : `<button class="btn xs outline" data-toggle="${s.id}" data-st="${s.status}">${s.status === 'active' ? L('Suspendre', 'Suspend') : L('Réactiver', 'Reactivate')}</button>`) },
     ]);
     el.innerHTML = `<div class="row between" style="margin-bottom:12px"><p class="muted">${L('Comptes du personnel (connexion par mot de passe, 12 caractères minimum).', 'Staff accounts (password sign-in, 12+ characters).')}</p><button class="btn sm" id="add">${icons.plus.replace('<svg', '<svg style="width:16px;height:16px"')} ${L('Ajouter', 'Add')}</button></div>${tb.html}`;
     $$('[data-role]', el).forEach((s) => s.addEventListener('change', async () => { try { await api('PATCH', `/super/staff/${s.dataset.role}`, { role: s.value }); toast('✓'); } catch (err) { toast(err.message); } }));
-    $$('[data-toggle]', el).forEach((b) => b.addEventListener('click', async () => { try { await api('PATCH', `/super/staff/${b.dataset.toggle}`, { status: b.dataset.st === 'active' ? 'suspended' : 'active' }); staff(el); } catch (err) { toast(err.message); } }));
+    $$('[data-toggle]', el).forEach((b) => b.addEventListener('click', async () => {
+      let reason;
+      if (b.dataset.st === 'active') {
+        reason = prompt(L('Motif de la suspension (envoyé à la personne) :', 'Suspension reason (sent to the person):'));
+        if (!reason || reason.trim().length < 3) return;
+      }
+      try { await api('PATCH', `/super/staff/${b.dataset.toggle}`, { status: b.dataset.st === 'active' ? 'suspended' : 'active', reason }); toast(L('Message envoyé', 'Message sent')); staff(el); } catch (err) { toast(err.message); }
+    }));
     $('#add', el).addEventListener('click', () => modal(`<h2>${L('Nouveau membre', 'New staff member')}</h2><div class="col" style="margin-top:12px">
       <input class="input" id="n" placeholder="${L('Nom complet', 'Full name')}"><input class="input" id="e" type="email" placeholder="email@conakrygo.gn"><input class="input" id="p" placeholder="${L('Téléphone', 'Phone')}">
-      <select class="input" id="r">${['support_agent', 'call_center_agent', 'finance', 'admin'].map((x) => `<option value="${x}">${ROLE_LABEL[x]}</option>`).join('')}</select>
+      <select class="input" id="r">${['support_agent', 'call_center_agent', 'finance', 'legal', 'admin'].map((x) => `<option value="${x}">${ROLE_LABEL[x]}</option>`).join('')}</select>
+      <p class="tiny muted">${L('Le nouveau membre passe par les étapes d\'approbation de l\'équipe (contrat, validation par la direction) avant de pouvoir se connecter.', 'The new member goes through the staff approval steps (contract, management approval) before they can sign in.')}</p>
       <input class="input" id="pw" type="password" placeholder="${L('Mot de passe temporaire (12+)', 'Temporary password (12+)')}"><button class="btn" id="save">${L('Créer', 'Create')}</button></div>`, {
       onMount: (m, close) => $('#save', m).addEventListener('click', async () => {
-        try { await api('POST', '/super/staff', { fullName: $('#n', m).value, email: $('#e', m).value, phone: $('#p', m).value, role: $('#r', m).value, password: $('#pw', m).value }); close(); staff(el); } catch (err) { toast(err.message); }
+        try {
+          const res = await api('POST', '/super/staff', { fullName: $('#n', m).value, email: $('#e', m).value, phone: $('#p', m).value, role: $('#r', m).value, password: $('#pw', m).value });
+          toast(res.application?.status === 'approved' ? L('Compte actif', 'Account active') : `${L('Dossier créé', 'File created')} ${res.application?.reference || ''}`);
+          close(); staff(el);
+        } catch (err) { toast(err.message); }
       }),
     }));
   }
@@ -103,12 +116,57 @@
           .map(([l, v]) => `<div class="list-item"><span class="grow">${l}</span>${ok(v)}</div>`).join('')}</div></div>`;
   }
 
+  // ---------------------------------------------------------------- approval steps per account type
+  const ACCT = { customer: L('Clients', 'Customers'), driver: L('Chauffeurs', 'Drivers'), merchant: L('Marchands', 'Merchants'), staff: L('Équipe', 'Staff') };
+  const STEP_PERMS = [
+    ['drivers.verify', L('Vérification chauffeurs', 'Driver verification')], ['applications.legal_review', L('Équipe juridique', 'Legal team')],
+    ['merchants.approve', L('Équipe marchands', 'Merchant team')], ['applications.approve', L('Administration (validation finale)', 'Administration (final approval)')],
+    ['users.manage', L('Gestion des comptes', 'Account management')], ['roles.manage', L('Direction (super admin)', 'Management (super admin)')],
+  ];
+  async function steps(el, type = 'driver') {
+    const r = await api('GET', '/admin/approval-steps');
+    let rows = r.steps.filter((x) => x.account_type === type && x.is_active).map((x) => ({ stepKey: x.step_key, nameFr: x.name_fr, nameEn: x.name_en, permission: x.permission, slaHours: x.sla_hours, isActive: true }));
+    const draw = () => {
+      const total = rows.filter((x) => x.isActive).reduce((h, x) => h + (+x.slaHours || 0), 0);
+      el.innerHTML = `<p class="muted" style="margin-bottom:12px">${L('Chaque nouveau compte passe ces étapes dans l\'ordre. Chaque étape est validée par l\'équipe indiquée. Le délai total est annoncé au demandeur dans le message « Dossier reçu ».', 'Each new account goes through these steps in order, each decided by the team shown. The total time is given to the applicant in the "Application received" message.')}</p>
+        <div class="row wrap" style="gap:8px;margin-bottom:14px">${Object.entries(ACCT).map(([k, l]) => `<a class="chip ${k === type ? 'active' : ''}" href="#/steps/${k}">${l}</a>`).join('')}</div>
+        <div class="card">
+          ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th>${L('Étape (FR)', 'Step (FR)')}</th><th>${L('Étape (EN)', 'Step (EN)')}</th><th>${L('Validée par', 'Decided by')}</th><th>${L('Délai (h)', 'Time (h)')}</th><th></th></tr></thead><tbody>
+          ${rows.map((x, i) => `<tr><td class="num">${i + 1}</td>
+            <td><input class="input" data-i="${i}" data-k="nameFr" value="${esc(x.nameFr)}" style="padding:7px"></td>
+            <td><input class="input" data-i="${i}" data-k="nameEn" value="${esc(x.nameEn)}" style="padding:7px"></td>
+            <td><select class="input" data-i="${i}" data-k="permission" style="padding:7px">${STEP_PERMS.map(([p, l]) => `<option value="${p}" ${p === x.permission ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+            <td><input class="input num" type="number" min="1" max="720" data-i="${i}" data-k="slaHours" value="${x.slaHours}" style="padding:7px;width:80px"></td>
+            <td class="row" style="gap:4px"><button class="btn xs ghost" data-up="${i}" ${i ? '' : 'disabled'}>↑</button><button class="btn xs ghost" data-down="${i}" ${i < rows.length - 1 ? '' : 'disabled'}>↓</button><button class="btn xs ghost" data-del="${i}">✕</button></td></tr>`).join('')}
+          </tbody></table></div>` : `<div class="empty">${type === 'customer' ? L('Aucune étape : le compte client est approuvé dès que le numéro est vérifié par SMS, et le message de bienvenue part aussitôt.', 'No step: a customer account is approved as soon as the phone number is verified, and the welcome message goes out at once.') : L('Aucune étape : les comptes sont approuvés automatiquement.', 'No step: accounts are approved automatically.')}</div>`}
+          <div class="row" style="gap:8px;margin-top:12px"><button class="btn sm outline" id="add">${L('Ajouter une étape', 'Add a step')}</button><span class="grow"></span>
+            <span class="small muted">${L('Délai total', 'Total time')} : <b>${total} h</b> (${Math.ceil(total / 24)} ${L('jours ouvrables', 'business days')})</span>
+            <button class="btn sm" id="save">${CG.t('save')}</button></div></div>`;
+      $$('[data-k]', el).forEach((inp) => inp.addEventListener('change', () => { rows[+inp.dataset.i][inp.dataset.k] = inp.dataset.k === 'slaHours' ? +inp.value : inp.value; draw(); }));
+      $$('[data-up]', el).forEach((b) => b.addEventListener('click', () => { const i = +b.dataset.up; [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; draw(); }));
+      $$('[data-down]', el).forEach((b) => b.addEventListener('click', () => { const i = +b.dataset.down; [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; draw(); }));
+      $$('[data-del]', el).forEach((b) => b.addEventListener('click', () => { rows.splice(+b.dataset.del, 1); draw(); }));
+      $('#add', el).addEventListener('click', () => {
+        const name = prompt(L('Nom de l\'étape (ex. Entretien téléphonique) :', 'Step name (e.g. Phone interview):'));
+        if (!name) return;
+        const key = name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'step';
+        rows.push({ stepKey: /^[a-z]/.test(key) ? key : 's_' + key, nameFr: name, nameEn: name, permission: 'applications.approve', slaHours: 24, isActive: true });
+        draw();
+      });
+      $('#save', el).addEventListener('click', async () => {
+        try { await api('PUT', `/super/approval-steps/${type}`, { steps: rows }); toast(L('Étapes enregistrées', 'Steps saved')); steps(el, type); } catch (err) { toast(err.message); }
+      });
+    };
+    draw();
+  }
+
   CGConsole.start({
     brand: L('Panneau Super Admin', 'Super Admin Panel'), home: 'roles',
     nav: [
       { section: L('Accès', 'Access') },
       { id: 'roles', label: L('Rôles & permissions', 'Roles & permissions'), icon: 'lock', perm: 'roles.manage', render: roles },
       { id: 'staff', label: L('Équipe', 'Staff'), icon: 'users', perm: 'roles.manage', render: staff },
+      { id: 'steps', label: L('Étapes d\'approbation', 'Approval steps'), icon: 'check', perm: 'roles.manage', render: steps },
       { section: L('Plateforme', 'Platform') },
       { id: 'pricing', label: L('Tarification', 'Pricing'), icon: 'tag', perm: 'pricing.manage', render: pricing },
       { id: 'zones', label: L('Zones de service', 'Service zones'), icon: 'map', perm: 'zones.manage', render: zones },

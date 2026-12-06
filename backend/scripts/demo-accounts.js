@@ -17,6 +17,7 @@ const ACCOUNTS = [
   { email: 'support@demo.gn', phone: '+224620900001', name: 'Alpha Condé', role: 'support_agent' },
   { email: 'callcenter@demo.gn', phone: '+224620900002', name: 'Hawa Keita', role: 'call_center_agent' },
   { email: 'finance@demo.gn', phone: '+224620900003', name: 'Sékou Barry', role: 'finance' },
+  { email: 'legal@demo.gn', phone: '+224620900006', name: 'Aïcha Diallo', role: 'legal' },
   { email: 'admin@demo.gn', phone: '+224620900004', name: 'Boubacar Fofana', role: 'admin' },
   { email: 'superadmin@demo.gn', phone: '+224620900005', name: 'Kadija Sacko', role: 'super_admin' },
 ];

@@ -115,7 +115,7 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
       ON CONFLICT (phone) DO NOTHING`, [hash]);
     const sa = (await api('post', '/auth/login').send({ login: 'boss@appr.gn', password: 'approvals test password' })).body.accessToken;
     const legal = (await api('post', '/auth/login').send({ login: 'legal@appr.gn', password: 'approvals test password' })).body.accessToken;
-    let r = await api('post', '/superadmin/staff', sa).send({ fullName: 'Ibrahima Kaba', phone: '620009914', email: 'ik@appr.gn', role: 'support_agent', password: 'a strong password here' });
+    let r = await api('post', '/super/staff', sa).send({ fullName: 'Ibrahima Kaba', phone: '620009914', email: 'ik@appr.gn', role: 'support_agent', password: 'a strong password here' });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.staff.status, 'pending');
     // Pending staff cannot sign in yet
@@ -131,7 +131,7 @@ test('end-to-end flows', { skip: !enabled && 'set INTEGRATION=1 with a migrated 
     r = await api('post', '/merchant/register', m.accessToken).send({ name: 'Boutique Test', category: 'grocery', phone: '622777301', address: 'Kipé', lat: 9.596, lng: -13.655 });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.match(r.body.application.reference, /^MAR-/);
-    r = await api('put', '/superadmin/approval-steps/merchant', sa).send({ steps: [
+    r = await api('put', '/super/approval-steps/merchant', sa).send({ steps: [
       { stepKey: 'store_check', nameFr: 'Boutique', nameEn: 'Store', permission: 'merchants.approve', slaHours: 48, isActive: true },
     ] });
     assert.equal(r.status, 409);

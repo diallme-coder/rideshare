@@ -105,7 +105,8 @@ router.get('/templates', requireAnyPermission('templates.manage', 'applications.
       ORDER BY array_position(ARRAY['customer','driver','merchant','staff'], t.account_type),
                array_position(ARRAY['received','info_requested','approved','rejected','deactivated','reactivated'], t.event), t.language`);
   res.json({
-    templates: rows.map((t) => ({ ...t, sms: msgs.smsInfo(t.sms_body), placeholders: msgs.allowedPlaceholders(t.event, t.account_type) })),
+    // SMS size of the message as people receive it (sample values), not of the raw text with {{fields}}
+    templates: rows.map((t) => ({ ...t, sms: msgs.smsInfo(msgs.render(t.sms_body, msgs.sampleVars(t.account_type, t.language))), placeholders: msgs.allowedPlaceholders(t.event, t.account_type) })),
     events: msgs.EVENTS,
   });
 }));
@@ -129,7 +130,7 @@ router.put('/templates/:id', requirePermission('templates.manage'), validate({
     return t;
   });
   await audit(req, 'template.update', 'message_template', tpl.id, { version: cur.version, sms_body: cur.sms_body }, { version: tpl.version, sms_body: tpl.sms_body });
-  res.json({ template: { ...tpl, sms: msgs.smsInfo(tpl.sms_body), placeholders: msgs.allowedPlaceholders(tpl.event, tpl.account_type) } });
+  res.json({ template: { ...tpl, sms: msgs.smsInfo(msgs.render(tpl.sms_body, msgs.sampleVars(tpl.account_type, tpl.language))), placeholders: msgs.allowedPlaceholders(tpl.event, tpl.account_type) } });
 }));
 
 router.get('/templates/:id/versions', requireAnyPermission('templates.manage', 'applications.read'), validate({

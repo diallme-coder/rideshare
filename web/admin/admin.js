@@ -83,7 +83,8 @@
         ${doc.status === 'pending' ? `<div class="row" style="gap:6px;margin-top:8px"><button class="btn xs grow" data-doc="${doc.id}" data-st="approved">${L('Valider', 'Approve')}</button><button class="btn xs outline grow" data-doc="${doc.id}" data-st="rejected">${L('Refuser', 'Reject')}</button></div>` : ''}</div>`).join('')}</div>
       <h3 style="margin-top:16px">${L('Avis récents', 'Recent reviews')}</h3>${r.ratings.map((x) => `<div class="small" style="margin-top:6px">${'★'.repeat(x.stars)} ${esc(x.comment || '')} <span class="muted">${(x.tags || []).join(', ')}</span></div>`).join('')}
       <div class="row" style="gap:8px;margin-top:18px">
-        ${d.status !== 'approved' && d.status !== 'suspended' ? `<button class="btn grow" id="approve">${L('Approuver le chauffeur', 'Approve driver')}</button>` : ''}
+        ${r.application && ['in_review', 'info_requested'].includes(r.application.status) ? `<button class="btn grow" id="file">${L('Ouvrir le dossier d\'approbation', 'Open approval file')} · ${esc(r.application.reference)}</button>`
+          : d.status !== 'approved' && d.status !== 'suspended' ? `<button class="btn grow" id="approve">${L('Approuver le chauffeur', 'Approve driver')}</button>` : ''}
         ${d.status === 'approved' ? `<button class="btn danger grow" id="suspend">${L('Suspendre', 'Suspend')}</button>` : ''}
         ${d.status === 'suspended' ? `<button class="btn grow" id="reinstate">${L('Réactiver', 'Reinstate')}</button>` : ''}
         <button class="btn outline" data-close>${L('Fermer', 'Close')}</button></div>`, {
@@ -94,8 +95,12 @@
           await api('POST', `/admin/drivers/${id}/documents/${b.dataset.doc}/review`, { status: b.dataset.st, reason });
           toast('✓'); close(); driverDrawer(id, refresh);
         }));
+        $('#file', m)?.addEventListener('click', () => { close(); approvalDrawer(r.application.id, refresh); });
         $('#approve', m)?.addEventListener('click', async () => { try { await api('POST', `/admin/drivers/${id}/approve`); toast(L('Chauffeur approuvé', 'Driver approved')); close(); refresh(); } catch (err) { toast(err.message); } });
-        $('#suspend', m)?.addEventListener('click', async () => { const reason = prompt(L('Motif de suspension :', 'Suspension reason:')); if (!reason) return; await api('POST', `/admin/drivers/${id}/suspend`, { reason }); close(); refresh(); });
+        $('#suspend', m)?.addEventListener('click', () => deactivateModal({
+          title: L('Suspendre le chauffeur', 'Suspend driver'), noBan: true,
+          send: (reason) => api('POST', `/admin/drivers/${id}/suspend`, { reason }), done: () => { close(); refresh(); },
+        }));
         $('#reinstate', m)?.addEventListener('click', async () => { await api('POST', `/admin/drivers/${id}/reinstate`); close(); refresh(); });
       },
     });
@@ -108,11 +113,17 @@
       { label: L('Catégorie', 'Category'), key: 'category' }, { label: L('Propriétaire', 'Owner'), render: (m) => `${esc(m.owner_name)}<div class="tiny muted">${esc(m.owner_phone)}</div>` },
       { label: L('Commandes 30 j', 'Orders 30d'), key: 'orders_30d' }, { label: 'Commission', render: (m) => `${m.commission_pct}%` }, { label: '★', render: (m) => m.rating_avg },
       { label: L('Statut', 'Status'), render: (m) => badge(m.status) },
-      { label: '', render: (m) => m.status === 'pending' ? `<button class="btn xs" data-ok="${m.id}">${L('Valider', 'Approve')}</button>` : m.status === 'active' ? `<button class="btn xs outline" data-sus="${m.id}">${L('Suspendre', 'Suspend')}</button>` : '' },
+      { label: '', render: (m) => m.application_id ? `<button class="btn xs" data-file="${m.application_id}">${L('Dossier', 'File')}</button>`
+        : m.status === 'active' ? `<button class="btn xs outline" data-sus="${m.id}">${L('Désactiver', 'Deactivate')}</button>`
+        : ['suspended', 'banned'].includes(m.status) ? `<button class="btn xs" data-re="${m.id}">${L('Réactiver', 'Reactivate')}</button>` : '' },
     ]);
     el.innerHTML = tb.html;
-    $$('[data-ok]', el).forEach((b) => b.addEventListener('click', async () => { await api('PATCH', `/admin/merchants/${b.dataset.ok}`, { status: 'active' }); toast('✓'); merchants(el); }));
-    $$('[data-sus]', el).forEach((b) => b.addEventListener('click', async () => { await api('PATCH', `/admin/merchants/${b.dataset.sus}`, { status: 'suspended' }); toast('✓'); merchants(el); }));
+    $$('[data-file]', el).forEach((b) => b.addEventListener('click', () => approvalDrawer(b.dataset.file, () => merchants(el))));
+    $$('[data-sus]', el).forEach((b) => b.addEventListener('click', () => deactivateModal({
+      title: L('Désactiver la boutique', 'Deactivate store'),
+      send: (reason, status) => api('PATCH', `/admin/merchants/${b.dataset.sus}`, { status, reason }), done: () => merchants(el),
+    })));
+    $$('[data-re]', el).forEach((b) => b.addEventListener('click', async () => { try { await api('PATCH', `/admin/merchants/${b.dataset.re}`, { status: 'active' }); toast(L('Réactivée — message envoyé', 'Reactivated — message sent')); merchants(el); } catch (err) { toast(err.message); } }));
   }
 
   // ---------------------------------------------------------------- trips
@@ -286,6 +297,234 @@
       <h3 style="margin:18px 0 10px">${L('Meilleurs chauffeurs', 'Top drivers')}</h3>${table(a.topDrivers, [{ label: L('Chauffeur', 'Driver'), render: (d) => `<div class="row">${avatar(d.full_name, 'sm')}<b>${esc(d.full_name)}</b></div>` }, { label: L('Courses', 'Trips'), key: 'trips' }, { label: '★', key: 'rating' }, { label: 'GMV', align: 'right', render: (d) => d.gmv ? money(d.gmv) : '—' }]).html}`;
   }
 
+  // ---------------------------------------------------------------- approvals: step-by-step account review
+  const ACCT = { customer: [L('Client', 'Customer'), '#2F80ED'], driver: [L('Chauffeur', 'Driver'), '#12362A'], merchant: [L('Marchand', 'Merchant'), '#B8761A'], staff: [L('Équipe', 'Staff'), '#9B51E0'] };
+  const acctBadge = (k) => `<span class="badge" style="background:${ACCT[k][1]};color:#fff">${esc(ACCT[k][0])}</span>`;
+  const PERM_WHO = {
+    'drivers.verify': L('Vérification chauffeurs', 'Driver verification'), 'applications.legal_review': L('Équipe juridique', 'Legal team'),
+    'applications.approve': L('Administration', 'Administration'), 'merchants.approve': L('Équipe marchands', 'Merchant team'), 'roles.manage': L('Direction (super admin)', 'Management (super admin)'),
+  };
+  const waited = (h) => (h < 1 ? '< 1 h' : h < 48 ? `${h} h` : `${Math.round(h / 24)} ${L('j', 'd')}`);
+  const stepName = (s) => (en() ? s.name_en : s.name_fr) || s.step_key;
+
+  async function approvals(el, view = 'mine', type = 'all') {
+    const qs = new URLSearchParams({ status: view === 'mine' ? 'open' : view });
+    if (view === 'mine') qs.set('mine', '1');
+    if (type !== 'all') qs.set('accountType', type);
+    const r = await api('GET', '/admin/approvals?' + qs);
+    const c = r.counts;
+    const tb = table(r.applications, [
+      { label: L('Demandeur', 'Applicant'), render: (a) => `<div class="row">${avatar(a.merchant_name || a.full_name, 'sm')}<div><b>${esc(a.merchant_name || a.full_name)}</b><div class="tiny muted">${a.merchant_name ? esc(a.full_name) + ' · ' : ''}${esc(a.phone)}</div></div></div>` },
+      { label: 'Type', render: (a) => acctBadge(a.account_type) },
+      { label: L('Référence', 'Reference'), render: (a) => `<span class="plate">${esc(a.reference)}</span>` },
+      { label: L('Étape', 'Step'), render: (a) => (a.status === 'in_review' ? `<b class="small">${esc(en() ? a.step_name_en : a.step_name_fr)}</b><div class="tiny muted">${esc(PERM_WHO[a.step_permission] || a.step_permission || '')}</div>` : badge(a.status)) },
+      { label: L('Attente', 'Waiting'), render: (a) => (a.status === 'in_review' ? `<span class="badge ${a.overdue ? 'red' : 'gray'}">${waited(a.waiting_hours)}${a.overdue ? ' · ' + L('en retard', 'late') : ''}</span>`
+        : a.status === 'info_requested' ? `<span class="badge amber">${L('Attend le demandeur', 'Waiting for applicant')}</span>` : '—') },
+      { label: L('Soumis le', 'Submitted'), render: (a) => CG.date(a.submitted_at) },
+    ], { empty: view === 'mine' ? L('Rien à traiter pour vous', 'Nothing waiting for you') : '—', onRow: (a) => approvalDrawer(a.id, () => approvals(el, view, type)) });
+    el.innerHTML = `<div class="kpis" style="margin-bottom:14px">
+        ${kpi(L('À traiter par moi', 'Waiting for me'), c.mine, `<div class="delta" style="color:#B9F0CF">${L('étapes que vous pouvez valider', 'steps you can decide')}</div>`, 'hero')}
+        ${kpi(L('Dossiers ouverts', 'Open files'), c.open)}
+        ${kpi(L('En retard', 'Overdue'), c.overdue, `<div class="delta ${c.overdue ? 'down' : ''}">${L('délai de l\'étape dépassé', 'step time exceeded')}</div>`)}</div>
+      <div class="row wrap" style="gap:8px;margin-bottom:12px">
+        ${[['mine', L('À traiter par moi', 'For me')], ['open', L('Tous les dossiers ouverts', 'All open')], ['approved', L('Approuvés', 'Approved')], ['rejected', L('Refusés', 'Rejected')]]
+          .map(([k, l]) => `<a class="chip ${k === view ? 'active' : ''}" href="#/approvals/${k}/${type}">${l}</a>`).join('')}
+        <span style="width:14px"></span>
+        ${[['all', L('Tous types', 'All types')], ...Object.entries(ACCT).map(([k, v]) => [k, v[0]])].map(([k, l]) => `<a class="chip ${k === type ? 'active' : ''}" href="#/approvals/${view}/${k}">${l}</a>`).join('')}
+      </div>${tb.html}`;
+    tb.bind(el);
+  }
+
+  async function approvalDrawer(id, refresh) {
+    const r = await api('GET', '/admin/approvals/' + id);
+    const a = r.application;
+    const steps = r.steps.filter((s) => s.is_active || r.decisions.some((d) => d.step_key === s.step_key));
+    const last = (key) => [...r.decisions].reverse().find((d) => d.step_key === key && ['approved', 'rejected'].includes(d.decision));
+    const curIdx = steps.findIndex((s) => s.step_key === a.current_step);
+    const isFinal = curIdx === steps.length - 1;
+    const stepState = (s, i) => {
+      const d = last(s.step_key);
+      if (d?.decision === 'rejected') return ['red', '✕'];
+      if (a.status === 'approved' || (curIdx >= 0 && i < curIdx) || d?.decision === 'approved') return ['', '✓'];
+      if (i === curIdx) return [a.status === 'info_requested' ? 'amber' : 'blue', '●'];
+      return ['gray', String(i + 1)];
+    };
+    const DEC = { approved: L('Étape validée', 'Step approved'), rejected: L('Refusé', 'Rejected'), info_requested: L('Informations demandées', 'Information requested'), resubmitted: L('Informations reçues', 'Information received'), auto_approved: L('Approuvé automatiquement', 'Approved automatically') };
+    const subject = a.account_type === 'merchant' ? `<div class="small">${esc(a.merchant_category || '')} · ${esc(a.merchant_address || '')}</div>`
+      : a.account_type === 'staff' ? `<div class="small">${L('Rôle', 'Role')} : <b>${esc(a.role)}</b>${a.created_by_name ? ` · ${L('invité par', 'invited by')} ${esc(a.created_by_name)}` : ''}</div>` : '';
+    const docs = r.documents ? `<h3 style="margin-top:14px">${L('Documents', 'Documents')}</h3><div class="row wrap" style="gap:6px;margin-top:8px">${r.documents.map((doc) => `<span class="badge ${doc.status === 'approved' ? '' : doc.status === 'rejected' ? 'red' : 'amber'}">${esc(DOCS[doc.doc_type] || doc.doc_type)} · ${esc(doc.status)}</span>`).join('') || '—'}</div>
+      <button class="btn xs outline" id="driver" style="margin-top:8px">${L('Voir et vérifier les documents', 'View and check documents')}</button>` : '';
+    modal(`<div class="row">${avatar(a.merchant_name || a.full_name, 'lg')}<div class="grow"><h2>${esc(a.merchant_name || a.full_name)}</h2>
+        <div class="small muted">${a.merchant_name ? esc(a.full_name) + ' · ' : ''}${esc(a.phone)} · <span class="plate">${esc(a.reference)}</span></div>${subject}</div>${acctBadge(a.account_type)}</div>
+      <div class="row" style="gap:8px;margin-top:10px">${badge(a.status)}<span class="small muted">${L('Soumis le', 'Submitted')} ${CG.date(a.submitted_at)} ${CG.time(a.submitted_at)}</span></div>
+      ${a.status === 'info_requested' || a.status === 'rejected' ? `<div class="card flat" style="margin-top:10px;background:#FFF6E5"><b class="small">${a.status === 'rejected' ? L('Motif du refus', 'Rejection reason') : L('Informations demandées', 'Information requested')}</b><div class="small">${esc(a.reason || '')}</div></div>` : ''}
+      <h3 style="margin-top:16px">${L('Étapes', 'Steps')}</h3>
+      <div class="col" style="gap:0;margin-top:8px">${steps.map((s, i) => { const [c, sym] = stepState(s, i); const d = last(s.step_key); return `
+        <div class="row" style="align-items:flex-start;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)">
+          <span class="badge ${c}" style="min-width:28px;justify-content:center">${sym}</span>
+          <div class="grow"><b class="small">${esc(stepName(s))}</b><div class="tiny muted">${esc(PERM_WHO[s.permission] || s.permission)} · ${L('délai', 'time')} ${s.sla_hours} h</div>
+            ${d ? `<div class="tiny" style="margin-top:2px">${esc(DEC[d.decision])} — ${esc(d.decided_by_name || '')} · ${CG.date(d.created_at)} ${CG.time(d.created_at)}${d.note ? ` · « ${esc(d.note)} »` : ''}</div>` : ''}</div></div>`; }).join('')
+        || `<div class="small muted">${L('Aucune étape : compte approuvé automatiquement.', 'No step: account approved automatically.')}</div>`}</div>
+      ${docs}
+      <details style="margin-top:12px"><summary class="small">${L('Historique complet', 'Full history')} (${r.decisions.length})</summary>${r.decisions.map((d) => `<div class="tiny" style="margin-top:6px">${CG.date(d.created_at)} ${CG.time(d.created_at)} · <b>${esc(DEC[d.decision] || d.decision)}</b> · ${esc(d.step_key)}${d.decided_by_name ? ' · ' + esc(d.decided_by_name) : ''}${d.note ? ` · « ${esc(d.note)} »` : ''}</div>`).join('')}</details>
+      ${r.canDecide ? `<div class="field" style="margin-top:14px"><label>${L('Note (obligatoire pour refuser ou demander des informations — envoyée au demandeur)', 'Note (required to reject or ask for information — sent to the applicant)')}</label><textarea class="input" id="note" rows="2" maxlength="500"></textarea></div>
+        <div class="row wrap" style="gap:8px;margin-top:10px">
+          <button class="btn grow" data-dec="approved">${isFinal ? L('Approuver le compte', 'Approve account') : L('Valider cette étape', 'Approve this step')}</button>
+          <button class="btn outline" data-dec="info_requested">${L('Demander des informations', 'Ask for information')}</button>
+          <button class="btn danger" data-dec="rejected">${L('Refuser', 'Reject')}</button></div>
+        <p class="tiny muted" style="margin-top:6px">${isFinal ? L('Le demandeur recevra le message de félicitations.', 'The applicant will receive the congratulations message.') : L('Le dossier passera à l\'étape suivante.', 'The file will move to the next step.')}</p>`
+      : a.status === 'in_review' && steps[curIdx] ? `<p class="small muted" style="margin-top:14px">${L('Cette étape est à valider par', 'This step is decided by')} : <b>${esc(PERM_WHO[steps[curIdx].permission] || steps[curIdx].permission)}</b>.</p>` : ''}
+      ${a.status === 'info_requested' ? `<div class="row" style="gap:8px;margin-top:12px"><input class="input grow" id="rnote" placeholder="${L('Ce qui a été reçu (ex. documents apportés en agence)', 'What was received (e.g. papers brought in)')}"><button class="btn" id="resume">${L('Reprendre l\'examen', 'Resume review')}</button></div>` : ''}
+      <div class="row" style="margin-top:14px"><span class="grow"></span><button class="btn ghost" data-close>${L('Fermer', 'Close')}</button></div>`, {
+      onMount: (m, close) => {
+        $$('[data-dec]', m).forEach((b) => b.addEventListener('click', async () => {
+          const note = $('#note', m).value.trim();
+          if (b.dataset.dec !== 'approved' && note.length < 3) { toast(L('Indiquez le motif : il est envoyé au demandeur', 'Enter the reason: it is sent to the applicant')); $('#note', m).focus(); return; }
+          b.disabled = true;
+          try {
+            const res = await api('POST', `/admin/approvals/${id}/decide`, { decision: b.dataset.dec, note: note || undefined });
+            toast(res.application.status === 'approved' ? L('Compte approuvé — félicitations envoyées', 'Account approved — congratulations sent')
+              : res.application.status === 'rejected' ? L('Refusé — message envoyé', 'Rejected — message sent')
+                : res.application.status === 'info_requested' ? L('Demande envoyée au demandeur', 'Request sent to the applicant') : L('Étape validée', 'Step approved'));
+            close(); refresh?.();
+          } catch (err) { b.disabled = false; toast(err.message); }
+        }));
+        $('#resume', m)?.addEventListener('click', async () => {
+          try { await api('POST', `/admin/approvals/${id}/resume`, { note: $('#rnote', m).value.trim() }); close(); refresh?.(); } catch (err) { toast(err.message); }
+        });
+        $('#driver', m)?.addEventListener('click', () => { close(); driverDrawer(a.user_id, () => approvalDrawer(id, refresh)); });
+      },
+    });
+  }
+
+  // Deactivation always carries a reason: it is sent in the legal team's "deactivated" message
+  function deactivateModal({ title, send, done, noBan = false }) {
+    modal(`<h2>${esc(title)}</h2><p class="small muted" style="margin-top:4px">${L('Le motif est envoyé à la personne par SMS et notification, avec la possibilité de contester sous 15 jours.', 'The reason is sent to the person by SMS and notification, with 15 days to contest.')}</p>
+      <div class="field" style="margin-top:12px"><label>${L('Motif', 'Reason')}</label><textarea class="input" id="why" rows="3" maxlength="300" placeholder="${L('ex. Plaintes répétées de clients', 'e.g. Repeated customer complaints')}"></textarea></div>
+      ${noBan ? '' : `<div class="seg" id="kind" style="margin-top:10px"><button class="active" data-k="suspended">${L('Suspendre', 'Suspend')}</button><button data-k="banned">${L('Bannir', 'Ban')}</button></div>`}
+      <div class="row" style="gap:8px;margin-top:14px"><button class="btn ghost grow" data-close>${L('Annuler', 'Cancel')}</button><button class="btn danger grow" id="go">${L('Désactiver et prévenir', 'Deactivate and notify')}</button></div>`, {
+      onMount: (m, close) => {
+        let kind = 'suspended';
+        $$('#kind button', m).forEach((b) => b.addEventListener('click', () => { kind = b.dataset.k; $$('#kind button', m).forEach((x) => x.classList.toggle('active', x === b)); }));
+        $('#go', m).addEventListener('click', async () => {
+          const reason = $('#why', m).value.trim();
+          if (reason.length < 3) { toast(L('Indiquez le motif', 'Enter the reason')); return; }
+          try { await send(reason, kind); toast(L('Désactivé — message envoyé', 'Deactivated — message sent')); close(); done?.(); } catch (err) { toast(err.message); }
+        });
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------- accounts: find anyone, deactivate / reactivate with a message
+  const ROLE_NAME = { customer: L('Client', 'Customer'), driver: L('Chauffeur', 'Driver'), merchant_owner: L('Marchand', 'Merchant'), merchant_staff: L('Employé marchand', 'Merchant staff'), support_agent: 'Support', call_center_agent: L('Centre d\'appels', 'Call center'), finance: 'Finance', legal: L('Juridique', 'Legal'), admin: 'Admin', super_admin: 'Super admin' };
+  async function accounts(el, role = 'all', q = '') {
+    const qs = new URLSearchParams({ limit: '50' });
+    if (role !== 'all') qs.set('role', role);
+    if (q) qs.set('q', decodeURIComponent(q));
+    const r = await api('GET', '/admin/users?' + qs);
+    const tb = table(r.users, [
+      { label: L('Personne', 'Person'), render: (u) => `<div class="row">${avatar(u.full_name, 'sm')}<div><b>${esc(u.full_name)}</b><div class="tiny muted">${esc(u.phone)}${u.email ? ' · ' + esc(u.email) : ''}</div></div></div>` },
+      { label: L('Rôle', 'Role'), render: (u) => esc(ROLE_NAME[u.role] || u.role) },
+      { label: L('Inscrit le', 'Joined'), render: (u) => CG.date(u.created_at) },
+      { label: L('Statut', 'Status'), render: (u) => badge(u.status) },
+      { label: '', render: (u) => (u.status === 'active' ? `<button class="btn xs outline" data-off="${u.id}">${L('Désactiver', 'Deactivate')}</button>`
+        : ['suspended', 'banned'].includes(u.status) ? `<button class="btn xs" data-on="${u.id}">${L('Réactiver', 'Reactivate')}</button>` : '') },
+    ]);
+    el.innerHTML = `<form class="row wrap" id="f" style="gap:8px;margin-bottom:12px"><input class="input" id="q" value="${esc(decodeURIComponent(q))}" placeholder="${L('Nom, téléphone ou email', 'Name, phone or email')}" style="max-width:280px">
+        <button class="btn sm">${L('Rechercher', 'Search')}</button><span style="width:10px"></span>
+        ${[['all', L('Tous', 'All')], ['customer', ROLE_NAME.customer], ['driver', ROLE_NAME.driver], ['merchant_owner', ROLE_NAME.merchant_owner]].map(([k, l]) => `<a class="chip ${k === role ? 'active' : ''}" href="#/accounts/${k}/${q}">${l}</a>`).join('')}</form>
+      <p class="small muted" style="margin-bottom:10px">${L('La désactivation et la réactivation envoient automatiquement le message rédigé par l\'équipe juridique.', 'Deactivating and reactivating automatically send the message written by the legal team.')}</p>${tb.html}`;
+    $('#f', el).addEventListener('submit', (e) => { e.preventDefault(); location.hash = `#/accounts/${role}/${encodeURIComponent($('#q', el).value.trim())}`; });
+    $$('[data-off]', el).forEach((b) => b.addEventListener('click', () => deactivateModal({
+      title: L('Désactiver le compte', 'Deactivate account'), send: (reason, status) => api('PATCH', `/admin/users/${b.dataset.off}/status`, { status, reason }), done: () => accounts(el, role, q),
+    })));
+    $$('[data-on]', el).forEach((b) => b.addEventListener('click', async () => {
+      try { await api('PATCH', `/admin/users/${b.dataset.on}/status`, { status: 'active', reason: 'Réactivation' }); toast(L('Réactivé — message envoyé', 'Reactivated — message sent')); accounts(el, role, q); } catch (err) { toast(err.message); }
+    }));
+  }
+
+  // ---------------------------------------------------------------- message templates (written by the legal team)
+  const EVENT_INFO = {
+    received: [L('Dossier reçu', 'Application received'), L('Envoyé dès la demande, avec le délai de traitement et la référence.', 'Sent on submission, with the processing time and reference.')],
+    info_requested: [L('Informations demandées', 'Information requested'), L('Le dossier est en pause jusqu\'à ce que le demandeur complète.', 'The file is paused until the applicant completes it.')],
+    approved: [L('Acceptation — félicitations', 'Accepted — congratulations'), L('Envoyé quand la dernière étape est validée.', 'Sent when the last step is approved.')],
+    rejected: [L('Refus', 'Rejection'), L('Avec le motif et le délai de contestation.', 'With the reason and the time to contest.')],
+    deactivated: [L('Désactivation', 'Deactivation'), L('Suspension ou bannissement, avec le motif.', 'Suspension or ban, with the reason.')],
+    reactivated: [L('Réactivation', 'Reactivation'), L('Le compte est de nouveau actif.', 'The account is active again.')],
+  };
+  const PH_INFO = {
+    first_name: L('prénom', 'first name'), name: L('nom complet', 'full name'), reference: L('n° de dossier', 'file number'), processing_time: L('délai de traitement', 'processing time'),
+    reason: L('motif', 'reason'), support_phone: L('n° du support', 'support number'), app_name: 'ConakryGo', business_name: L('nom de la boutique', 'store name'), role: L('rôle', 'role'),
+  };
+  async function templatesPage(el, type = 'driver', lang = CG.state.lang, focusId = '') {
+    const [r, me] = await Promise.all([api('GET', '/admin/templates'), api('GET', '/me')]);
+    const canEdit = (me.permissions || []).includes('templates.manage') || CG.state.demo;
+    const list = r.templates.filter((x) => x.account_type === type && x.language === lang);
+    let cur = list.find((x) => String(x.id) === String(focusId)) || list[0];
+    el.innerHTML = `<p class="muted" style="margin-bottom:12px">${L('Messages envoyés automatiquement par SMS, notification et dans l\'application à chaque étape. Rédigés et validés par l\'équipe juridique.', 'Messages sent automatically by SMS, push and in-app at each stage. Written and approved by the legal team.')}
+        ${canEdit ? '' : `<span class="badge gray">${L('Lecture seule', 'Read only')}</span>`}</p>
+      <div class="row wrap" style="gap:8px;margin-bottom:14px">${Object.entries(ACCT).map(([k, v]) => `<a class="chip ${k === type ? 'active' : ''}" href="#/templates/${k}/${lang}">${esc(v[0])}</a>`).join('')}
+        <span class="grow"></span><div class="seg" id="tl">${['fr', 'en'].map((l) => `<button data-l="${l}" class="${l === lang ? 'active' : ''}">${l === 'fr' ? 'Français' : 'English'}</button>`).join('')}</div></div>
+      <div style="display:grid;grid-template-columns:minmax(240px,320px) 1fr;gap:16px;align-items:start">
+        <div class="card" style="padding:6px 0">${list.map((x) => `<a class="list-item" href="#/templates/${type}/${lang}/${x.id}" style="color:inherit;padding:10px 14px;${x.id === cur?.id ? 'background:var(--green-50)' : ''}">
+          <div class="grow"><b class="small">${esc(EVENT_INFO[x.event][0])}</b><div class="tiny muted">${esc(EVENT_INFO[x.event][1])}</div>
+          <div class="row" style="gap:6px;margin-top:4px">${x.is_active ? '' : `<span class="badge gray">${L('Désactivé', 'Off')}</span>`}${x.send_sms ? `<span class="badge ${x.sms.parts > 2 ? 'amber' : 'gray'}">SMS × ${x.sms.parts}</span>` : `<span class="badge gray">${L('Sans SMS', 'No SMS')}</span>`}<span class="tiny muted">v${x.version}</span></div></div></a>`).join('')}</div>
+        <div class="card" id="ed"></div></div>`;
+    $$('#tl button', el).forEach((b) => b.addEventListener('click', () => { location.hash = `#/templates/${type}/${b.dataset.l}`; }));
+    if (!cur) return;
+    const ed = $('#ed', el);
+    ed.innerHTML = `<div class="row between"><div><h3>${esc(EVENT_INFO[cur.event][0])}</h3><div class="tiny muted">v${cur.version}${cur.updated_by_name ? ` · ${esc(cur.updated_by_name)}` : ''} · ${CG.date(cur.updated_at)}</div></div>
+        <button class="btn xs outline" id="hist">${L('Versions', 'Versions')}</button></div>
+      <div class="small muted" style="margin:10px 0 6px">${L('Champs (cliquez pour insérer)', 'Fields (click to insert)')}</div>
+      <div class="row wrap" style="gap:6px">${cur.placeholders.map((ph) => `<button type="button" class="chip" data-ph="${ph}" style="font-size:12px" ${canEdit ? '' : 'disabled'}><code>{{${ph}}}</code> ${esc(PH_INFO[ph] || '')}</button>`).join('')}</div>
+      <div class="field" style="margin-top:12px"><label>${L('Titre de la notification', 'Notification title')}</label><input class="input" id="pt" maxlength="80" ${canEdit ? '' : 'readonly'}></div>
+      <div class="field" style="margin-top:10px"><label>${L('Texte de la notification / message dans l\'application', 'Notification / in-app text')}</label><textarea class="input" id="pb" rows="3" maxlength="400" ${canEdit ? '' : 'readonly'}></textarea></div>
+      <div class="field" style="margin-top:10px"><label class="row between"><span>SMS</span><span class="tiny" id="cnt"></span></label><textarea class="input" id="sb" rows="4" maxlength="640" ${canEdit ? '' : 'readonly'}></textarea><div class="tiny" id="enc" style="margin-top:4px"></div></div>
+      <div class="row wrap" style="gap:16px;margin-top:10px"><label class="row small" style="gap:8px"><input type="checkbox" id="ss" ${canEdit ? '' : 'disabled'}> ${L('Envoyer aussi par SMS', 'Also send by SMS')}</label>
+        <label class="row small" style="gap:8px"><input type="checkbox" id="ia" ${canEdit ? '' : 'disabled'}> ${L('Message actif', 'Message active')}</label></div>
+      <h3 style="margin-top:16px">${L('Aperçu (exemple)', 'Preview (sample)')}</h3>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px">
+        <div class="card flat" style="background:#F1F4F2"><div class="tiny muted">SMS</div><div id="pv-sms" style="margin-top:6px;background:#fff;border-radius:14px 14px 14px 4px;padding:10px 12px;font-size:14px;line-height:1.45;white-space:pre-wrap"></div></div>
+        <div class="card flat" style="background:#F1F4F2"><div class="tiny muted">${L('Notification', 'Notification')}</div><div style="margin-top:6px;background:#fff;border-radius:14px;padding:10px 12px"><div class="row" style="gap:8px">${CG.logo(18)}<b class="small" id="pv-t"></b></div><div class="small" id="pv-b" style="margin-top:4px;line-height:1.45"></div></div></div></div>
+      <div class="tiny" id="warn" style="color:var(--danger,#C8102E);margin-top:8px"></div>
+      ${canEdit ? `<div class="row" style="gap:8px;margin-top:14px"><span class="grow"></span><button class="btn ghost" id="reset">${L('Annuler les modifications', 'Discard changes')}</button><button class="btn" id="save">${L('Enregistrer la nouvelle version', 'Save new version')}</button></div>` : ''}`;
+    const f = { pt: $('#pt', ed), pb: $('#pb', ed), sb: $('#sb', ed), ss: $('#ss', ed), ia: $('#ia', ed) };
+    const load = (v) => { f.pt.value = v.push_title; f.pb.value = v.push_body; f.sb.value = v.sms_body; f.ss.checked = v.send_sms; f.ia.checked = v.is_active; preview(); };
+    let lastField = f.sb, timer;
+    [f.pt, f.pb, f.sb].forEach((x) => { x.addEventListener('focus', () => { lastField = x; }); x.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(preview, 250); }); });
+    $$('[data-ph]', ed).forEach((b) => b.addEventListener('click', () => {
+      const tag = `{{${b.dataset.ph}}}`, x = lastField, at = x.selectionStart ?? x.value.length;
+      x.value = x.value.slice(0, at) + tag + x.value.slice(x.selectionEnd ?? at); x.focus(); x.selectionStart = x.selectionEnd = at + tag.length; preview();
+    }));
+    async function preview() {
+      try {
+        const p = await api('POST', '/admin/templates/preview', { accountType: cur.account_type, event: cur.event, language: cur.language, smsBody: f.sb.value, pushTitle: f.pt.value, pushBody: f.pb.value });
+        $('#pv-sms', ed).textContent = p.sms; $('#pv-t', ed).textContent = p.pushTitle; $('#pv-b', ed).textContent = p.pushBody;
+        const i = p.smsInfo;
+        $('#cnt', ed).innerHTML = `<span class="badge ${i.parts > 2 ? 'amber' : 'gray'}">${i.length} ${L('car.', 'chars')} · ${i.parts} SMS</span>`;
+        $('#enc', ed).innerHTML = i.encoding === 'UCS-2' ? `<span style="color:#B8761A">${L('Caractères spéciaux', 'Special characters')} ${i.nonGsmChars.map((c) => `« ${esc(c)} »`).join(' ')} : ${L('70 caractères par SMS au lieu de 160. Remplacez-les pour réduire le coût.', '70 characters per SMS instead of 160. Replace them to lower the cost.')}</span>` : `<span class="muted">${L('Alphabet SMS standard : 160 caractères par SMS.', 'Standard SMS alphabet: 160 characters per SMS.')}</span>`;
+        $('#warn', ed).textContent = p.unknown.length ? `${L('Champs inconnus', 'Unknown fields')} : ${p.unknown.map((u) => `{{${u}}}`).join(', ')} — ${L('utilisez uniquement les champs ci-dessus.', 'use only the fields above.')}` : '';
+      } catch { /* preview is best-effort */ }
+    }
+    load(cur);
+    $('#reset', ed)?.addEventListener('click', () => load(cur));
+    $('#save', ed)?.addEventListener('click', async () => {
+      try {
+        const res = await api('PUT', `/admin/templates/${cur.id}`, { smsBody: f.sb.value, pushTitle: f.pt.value, pushBody: f.pb.value, sendSms: f.ss.checked, isActive: f.ia.checked });
+        toast(L('Version enregistrée', 'Version saved') + ` (v${res.template.version})`);
+        templatesPage(el, type, lang, cur.id);
+      } catch (err) { toast(err.message); }
+    });
+    $('#hist', ed).addEventListener('click', async () => {
+      const v = (await api('GET', `/admin/templates/${cur.id}/versions`)).versions;
+      modal(`<h2>${L('Versions précédentes', 'Previous versions')}</h2><p class="small muted">${esc(EVENT_INFO[cur.event][0])} · ${esc(ACCT[type][0])} · ${lang.toUpperCase()}</p>
+        <div class="col" style="margin-top:12px;max-height:60vh;overflow:auto">${v.map((x, i) => `<div class="card flat"><div class="row between"><b class="small">v${x.version}</b><span class="tiny muted">${esc(x.changed_by_name || L('Texte initial', 'Initial text'))} · ${CG.date(x.changed_at)}</span></div>
+          <div class="small" style="margin-top:6px;white-space:pre-wrap">${esc(x.sms_body)}</div>${canEdit ? `<button class="btn xs outline" data-v="${i}" style="margin-top:8px">${L('Reprendre ce texte', 'Use this text')}</button>` : ''}</div>`).join('') || `<div class="empty">${L('Aucune version précédente', 'No previous version')}</div>`}</div>`, {
+        onMount: (m, close) => $$('[data-v]', m).forEach((b) => b.addEventListener('click', () => { load(v[+b.dataset.v]); close(); toast(L('Texte chargé — enregistrez pour le rétablir', 'Text loaded — save to restore it')); })),
+      });
+    });
+  }
+
   CGConsole.start({
     brand: L('Tableau de bord Admin', 'Admin Dashboard'), home: 'overview',
     nav: [
@@ -298,6 +537,9 @@
       { section: L('Confiance & qualité', 'Trust & quality') },
       { id: 'drivers', label: L('Chauffeurs', 'Drivers'), icon: 'shield', perm: 'drivers.read', render: drivers, count: async () => (await api('GET', '/admin/drivers?status=under_review')).drivers.length },
       { id: 'merchants', label: L('Marchands', 'Merchants'), icon: 'store', perm: 'merchants.read', render: merchants },
+      { id: 'approvals', label: L('Approbations', 'Approvals'), icon: 'check', perm: 'applications.read', render: approvals, count: async () => (await api('GET', '/admin/approvals?mine=1&limit=1')).counts.mine },
+      { id: 'accounts', label: L('Comptes', 'Accounts'), icon: 'users', perm: 'users.manage', render: accounts },
+      { id: 'templates', label: L('Modèles de messages', 'Message templates'), icon: 'doc', perm: ['templates.manage', 'applications.read'], render: templatesPage },
       { id: 'disputes', label: L('Litiges', 'Disputes'), icon: 'flag', perm: 'disputes.read', render: disputes, count: async () => (await api('GET', '/admin/disputes')).disputes.filter((d) => ['open', 'escalated'].includes(d.status)).length },
       { section: L('Finance & croissance', 'Finance & growth') },
       { id: 'payments', label: L('Paiements', 'Payments'), icon: 'cash', perm: 'payments.read', render: payments },

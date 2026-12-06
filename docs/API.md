@@ -291,7 +291,7 @@ Messages (SMS + push + in-app, in the person's language) come from templates the
 | `POST` | `/admin/approvals/:id/decide` | permission of the current step | `decision` = `approved` / `info_requested` / `rejected`; `note` required unless approving |
 | `POST` | `/admin/approvals/:id/resume` | `applications.read` | Missing information received on the applicant's behalf |
 | `GET` | `/admin/approval-steps` | `applications.read` | |
-| `PUT` | `/superadmin/approval-steps/:accountType` | `roles.manage` | Replace the steps; refused while applications wait on a removed step |
+| `PUT` | `/super/approval-steps/:accountType` | `roles.manage` | Replace the steps; refused while applications wait on a removed step |
 | `GET` | `/admin/templates` | `templates.manage` or `applications.read` | With SMS length/parts and allowed placeholders |
 | `PUT` | `/admin/templates/:id` | `templates.manage` | Unknown placeholders refused; previous wording kept as a version |
 | `GET` | `/admin/templates/:id/versions` | `templates.manage` or `applications.read` | |

@@ -13,6 +13,7 @@
     open: ['amber', 'Ouvert', 'Open'], investigating: ['blue', 'En cours', 'Investigating'], awaiting_reply: ['gray', 'Attente réponse', 'Awaiting reply'], resolved: ['', 'Résolu', 'Resolved'], escalated: ['red', 'Escaladé', 'Escalated'],
     succeeded: ['', 'Réussi', 'Succeeded'], failed: ['red', 'Échoué', 'Failed'], processing: ['blue', 'En cours', 'Processing'], refunded: ['gray', 'Remboursé', 'Refunded'], partially_refunded: ['gray', 'Remb. partiel', 'Part. refunded'],
     paid: ['', 'Payé', 'Paid'], requested_payout: ['amber', 'Demandé', 'Requested'], preparing: ['blue', 'En préparation', 'Preparing'], ready: ['', 'Prête', 'Ready'], picked_up: ['blue', 'En livraison', 'Out for delivery'], delivered: ['', 'Livrée', 'Delivered'],
+    in_review: ['blue', 'En examen', 'In review'], info_requested: ['amber', 'Infos demandées', 'Info requested'], withdrawn: ['gray', 'Retiré', 'Withdrawn'], banned: ['red', 'Banni', 'Banned'],
     urgent: ['red', 'Urgent', 'Urgent'], high: ['amber', 'Haute', 'High'], normal: ['gray', 'Normale', 'Normal'], low: ['gray', 'Basse', 'Low'],
   };
   const badge = (s, override) => { const [c, fr, enl] = STATUS[override || s] || ['gray', s, s]; return `<span class="badge ${c}">${esc(en() ? enl : fr)}</span>`; };
