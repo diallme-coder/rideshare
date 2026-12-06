@@ -56,6 +56,7 @@ jobs:
   flutter:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         project: [mobile/packages/conakrygo_core, mobile/customer_app, mobile/driver_app]
     defaults:
